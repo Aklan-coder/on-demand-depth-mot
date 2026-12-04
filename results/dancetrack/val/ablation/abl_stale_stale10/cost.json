@@ -1,0 +1,128 @@
+{
+  "frames": 25508,
+  "depth_frames": 2967,
+  "depth_rate": 0.11631644974125764,
+  "latency_mean_ms": 20.001096597314703,
+  "latency_p50_ms": 11.68142650021764,
+  "latency_p95_ms": 64.42466224907548,
+  "latency_max_ms": 111.38820099949953,
+  "fps": 49.99725865702071,
+  "tracker_ms": 0.7930482735635177,
+  "depth_compute_s": 155.27690692496435,
+  "total_compute_s": 510.18797200430345,
+  "policy": "abl_stale_stale10",
+  "group": "abl_stale_stale10",
+  "type": "ondemand",
+  "every": null,
+  "offset": null,
+  "rate": null,
+  "seed": null,
+  "tracker_overrides": "{\"depth_stale\": 10}",
+  "score": "margin",
+  "threshold": 0.85,
+  "hold": 0,
+  "fallback": "none",
+  "model_memory_mb": 2468.796875,
+  "per_sequence": {
+    "dancetrack0004": {
+      "depth_rate": 0.05569409808811305,
+      "latency_mean_ms": 20.656977237764234
+    },
+    "dancetrack0005": {
+      "depth_rate": 0.08395677472984206,
+      "latency_mean_ms": 21.862093470522954
+    },
+    "dancetrack0007": {
+      "depth_rate": 0.11637572734829593,
+      "latency_mean_ms": 25.37377748718935
+    },
+    "dancetrack0010": {
+      "depth_rate": 0.03408146300914381,
+      "latency_mean_ms": 20.94986450031888
+    },
+    "dancetrack0014": {
+      "depth_rate": 0.1770573566084788,
+      "latency_mean_ms": 27.361337450617786
+    },
+    "dancetrack0018": {
+      "depth_rate": 0.02186878727634195,
+      "latency_mean_ms": 19.14611143147557
+    },
+    "dancetrack0019": {
+      "depth_rate": 0.11906744379683597,
+      "latency_mean_ms": 23.159231992525033
+    },
+    "dancetrack0025": {
+      "depth_rate": 0.058530510585305104,
+      "latency_mean_ms": 20.08024491528563
+    },
+    "dancetrack0026": {
+      "depth_rate": 0.019867549668874173,
+      "latency_mean_ms": 13.383190510009344
+    },
+    "dancetrack0030": {
+      "depth_rate": 0.07125890736342043,
+      "latency_mean_ms": 14.791097155888542
+    },
+    "dancetrack0034": {
+      "depth_rate": 0.23835319609967498,
+      "latency_mean_ms": 23.707488985918598
+    },
+    "dancetrack0035": {
+      "depth_rate": 0.10241820768136557,
+      "latency_mean_ms": 17.720976691275204
+    },
+    "dancetrack0041": {
+      "depth_rate": 0.1485543369890329,
+      "latency_mean_ms": 18.743922013048703
+    },
+    "dancetrack0043": {
+      "depth_rate": 0.16939890710382513,
+      "latency_mean_ms": 20.182340710457762
+    },
+    "dancetrack0047": {
+      "depth_rate": 0.20698254364089774,
+      "latency_mean_ms": 21.455028968384017
+    },
+    "dancetrack0058": {
+      "depth_rate": 0.07432854465958776,
+      "latency_mean_ms": 15.84496467205973
+    },
+    "dancetrack0063": {
+      "depth_rate": 0.105,
+      "latency_mean_ms": 17.606507712936946
+    },
+    "dancetrack0065": {
+      "depth_rate": 0.08547008547008547,
+      "latency_mean_ms": 16.338665344813275
+    },
+    "dancetrack0073": {
+      "depth_rate": 0.2802275960170697,
+      "latency_mean_ms": 27.134457820734
+    },
+    "dancetrack0077": {
+      "depth_rate": 0.03408146300914381,
+      "latency_mean_ms": 13.255578914477073
+    },
+    "dancetrack0079": {
+      "depth_rate": 0.05740432612312812,
+      "latency_mean_ms": 14.478736873593295
+    },
+    "dancetrack0081": {
+      "depth_rate": 0.2347560975609756,
+      "latency_mean_ms": 23.546455605723597
+    },
+    "dancetrack0090": {
+      "depth_rate": 0.199203187250996,
+      "latency_mean_ms": 21.493314839667928
+    },
+    "dancetrack0094": {
+      "depth_rate": 0.23051409618573798,
+      "latency_mean_ms": 23.671280557181028
+    },
+    "dancetrack0097": {
+      "depth_rate": 0.06899418121363259,
+      "latency_mean_ms": 14.75659578305599
+    }
+  }
+}

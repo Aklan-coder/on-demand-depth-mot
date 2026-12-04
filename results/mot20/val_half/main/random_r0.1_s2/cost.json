@@ -1,0 +1,44 @@
+{
+  "frames": 4467,
+  "depth_frames": 383,
+  "depth_rate": 0.08573987015894337,
+  "latency_mean_ms": 20.50782726102123,
+  "latency_p50_ms": 16.118874998937827,
+  "latency_p95_ms": 75.76496089986904,
+  "latency_max_ms": 90.7695399982913,
+  "fps": 48.76186966430508,
+  "tracker_ms": 3.364661488240842,
+  "depth_compute_s": 22.757071810989146,
+  "total_compute_s": 91.60846437498185,
+  "policy": "random_r0.1_s2",
+  "group": "random_r0.1",
+  "type": "random",
+  "every": null,
+  "offset": null,
+  "rate": 0.1,
+  "seed": 2,
+  "tracker_overrides": "",
+  "score": null,
+  "threshold": null,
+  "hold": null,
+  "fallback": "none",
+  "model_memory_mb": 2480.4375,
+  "per_sequence": {
+    "MOT20-01": {
+      "depth_rate": 0.10232558139534884,
+      "latency_mean_ms": 19.604052446287145
+    },
+    "MOT20-02": {
+      "depth_rate": 0.08411214953271028,
+      "latency_mean_ms": 18.896177103530274
+    },
+    "MOT20-03": {
+      "depth_rate": 0.08146300914380715,
+      "latency_mean_ms": 20.99365340979398
+    },
+    "MOT20-05": {
+      "depth_rate": 0.08805790108564536,
+      "latency_mean_ms": 21.62463552233857
+    }
+  }
+}

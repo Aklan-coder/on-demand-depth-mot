@@ -1,0 +1,56 @@
+{
+  "frames": 2659,
+  "depth_frames": 39,
+  "depth_rate": 0.014667168108311396,
+  "latency_mean_ms": 12.780037943206269,
+  "latency_p50_ms": 11.765491000232942,
+  "latency_p95_ms": 13.866333499913708,
+  "latency_max_ms": 70.601670999622,
+  "fps": 78.24702903418132,
+  "tracker_ms": 1.1002102568606442,
+  "depth_compute_s": 1.8273668030003591,
+  "total_compute_s": 33.98212089098547,
+  "policy": "od_crowd_thr0.6",
+  "group": "od_crowd_thr0.6",
+  "type": "ondemand",
+  "every": null,
+  "offset": null,
+  "rate": null,
+  "seed": null,
+  "tracker_overrides": "",
+  "score": "crowd",
+  "threshold": 0.6,
+  "hold": 0,
+  "fallback": "none",
+  "model_memory_mb": 2486.8359375,
+  "per_sequence": {
+    "MOT17-02": {
+      "depth_rate": 0.01,
+      "latency_mean_ms": 12.33789055666269
+    },
+    "MOT17-04": {
+      "depth_rate": 0.007619047619047619,
+      "latency_mean_ms": 14.030806219035142
+    },
+    "MOT17-05": {
+      "depth_rate": 0.03341288782816229,
+      "latency_mean_ms": 12.741923045357774
+    },
+    "MOT17-09": {
+      "depth_rate": 0.026615969581749048,
+      "latency_mean_ms": 13.407321296576308
+    },
+    "MOT17-10": {
+      "depth_rate": 0.021406727828746176,
+      "latency_mean_ms": 12.960093877662866
+    },
+    "MOT17-11": {
+      "depth_rate": 0.006666666666666667,
+      "latency_mean_ms": 11.857836546667183
+    },
+    "MOT17-13": {
+      "depth_rate": 0.0026666666666666666,
+      "latency_mean_ms": 11.934965487980662
+    }
+  }
+}

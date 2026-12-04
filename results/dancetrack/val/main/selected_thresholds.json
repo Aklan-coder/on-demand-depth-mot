@@ -1,0 +1,8 @@
+{
+  "od_crowd": 0.1,
+  "od_hybrid": 0.3,
+  "od_margin": 0.8,
+  "od_margin_hold_hold10": 0.5,
+  "od_margin_hold_hold3": 0.5,
+  "od_margin_pd": 0.7
+}
