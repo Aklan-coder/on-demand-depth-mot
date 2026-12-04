@@ -1,36 +1,55 @@
 # On-Demand Depth Estimation for Efficient Multi-Object Tracking
 
-**On-demand monocular depth based on association difficulty.** CSCE 585 (Machine Learning Systems) project, Abdulahi Taiwo.
+**Abdulahi Taiwo** · Department of Computer Science and Engineering, University of South Carolina
+CSCE 585: Machine Learning Systems, Final Project (Fall 2026)
 
-A ByteTrack tracker on YOLOv8 detections calls **Depth Anything V2** only when its
-**ambiguity score** says depth could change an association. It is evaluated on **MOT17, MOT20 and DanceTrack**
-against no depth, depth on every frame, depth every N frames (all start frames), a
-random trigger at the same budget, free pseudo-depth and an oracle trigger,
-using tracking metrics (HOTA, IDF1, AssA, ID switches) and system metrics
-(latency, FPS, memory, depth invocation rate).
+📄 [Final report (PDF)](docs/CSCE585_Final_Report.pdf) · 🖥️ [Slides (PDF)](docs/CSCE585_Final_Presentation.pdf) · 🎥 [Video presentation](https://drive.google.com/file/d/1H6ivd22TXiXystUIgB0dwPGyH5ICL6k0/view?usp=drive_link) · 📊 [Results and logs](results/)
+
+![Pipeline overview](report/figs/overview.png)
+
+## Overview
+
+Multi-object tracking (MOT) detects every person in a video and keeps the same ID on each one across frames. Trackers make mistakes (identity switches) when people overlap or cross. Monocular depth can help, because it tells the tracker who is in front, but running a depth network on every frame is expensive: in our setup Depth Anything V2 adds about 50 ms to a frame that otherwise takes 12–16 ms.
+
+Most frames are easy, so depth is not needed on them. This project adds an **ambiguity monitor** to ByteTrack: depth is computed **only on frames where 2D matching is ambiguous**, and every other frame is tracked in 2D only.
+
+**Research question:** When is monocular depth estimation necessary in multi-object tracking, and can ambiguity-triggered depth estimation maintain tracking accuracy while significantly reducing inference latency?
+
+## How it works
 
 ```
-frame ─► YOLOv8 ─► Kalman predict ─► similarity matrix ─► ambiguity score ─┬─ low ──► associate (IoU)
-                                                                          └─ high ─► Depth Anything V2
-                                                                                     ─► associate (IoU + depth)
+frame ─► YOLOv8s ─► Kalman predict ─► similarity matrix ─► ambiguity score A_t ─┬─ A_t < τ ──► associate in 2D (fast path)
+                                                                                └─ A_t ≥ τ ──► Depth Anything V2
+                                                                                               ─► associate with IoU + depth (depth path)
 ```
 
-Design rationale (useful for the report and the final presentation): **[DESIGN.md](DESIGN.md)**.
+1. **Detection and 2D tracking.** YOLOv8s (COCO, conf 0.05, input 1088) detects people. A NumPy re-implementation of ByteTrack predicts each track with a Kalman filter and computes the similarity `s = IoU × confidence` between every track and every strong detection (confidence ≥ 0.5). Pairs below the gate (0.20; 0.30 on MOT20) are ignored.
+2. **Ambiguity score.** For each track, the ratio of its second-best to its best similarity (0 if only one candidate passes the gate); the same is computed for each detection. The frame score is the largest ratio: `A_t = max(second best / best)`. A value near 1 means two almost equally good matches, where an ID swap is likely. The score reuses numbers the tracker already computes, so it costs almost nothing.
+3. **Depth only when needed.** If `A_t ≥ τ`, Depth Anything V2 Small runs. Each box gets a nearness value (median over the box centre), each track keeps a depth memory (moving average, forgotten after 30 frames), and the cost becomes `(1 − s) + 0.5 · |depth difference|`, applied only to pairs that already passed the 2D gate. Otherwise, the frame is matched in 2D only.
+4. **Threshold selection.** τ is the only tuned value. It is swept from 0.30 to 0.95 on tuning data and the value with the highest tuning HOTA is kept: **0.85 for MOT17, 0.80 for MOT20 and DanceTrack**.
 
-## Project materials
+The design choices are explained in [DESIGN.md](DESIGN.md).
 
-| Item | Link |
-|---|---|
-| Final report (PDF) | [docs/CSCE585_Final_Report.pdf](docs/CSCE585_Final_Report.pdf) (LaTeX source and figure script in [report/](report/)) |
-| Presentation slides (PDF) | [docs/CSCE585_Final_Presentation.pdf](docs/CSCE585_Final_Presentation.pdf) |
-| Video presentation | https://drive.google.com/file/d/1H6ivd22TXiXystUIgB0dwPGyH5ICL6k0/view?usp=drive_link |
-| Experimental data and logs | [results_small_v3.zip](results_small_v3.zip) (unzip to get `results/`): per-run metrics (`*.json`), timings, `summary_grouped.csv`, `significance.csv`, `selected_thresholds.csv` for every benchmark and split |
-| Datasets (public) | MOT17 / MOT20: https://motchallenge.net · DanceTrack: https://dancetrack.github.io (downloaded by `scripts/chameleon_run.sh`) |
-| Models (downloaded automatically) | `yolov8s.pt` (Ultralytics), `depth-anything/Depth-Anything-V2-Small-hf` (Hugging Face) |
+## Datasets and evaluation protocol
+
+| Benchmark | Scene type | Tuning split (choose τ) | Held-out split (report) |
+|---|---|---|---|
+| MOT17 | street scenes | first half of 7 train videos | second half of the same videos |
+| MOT20 | very dense crowds | first half of 4 train videos | second half of the same videos |
+| DanceTrack | dancers, similar clothing, fast motion | 10 train videos | all 25 validation videos |
+
+- **Compared strategies:** no depth (plain ByteTrack), always-on depth, fixed-rate depth every N frames (N = 2–50, all start frames), random depth (5–30% of frames), pseudo-depth from box position (no network), and on-demand depth (ours).
+- **Metrics:** HOTA (main), IDF1, AssA, ID switches (TrackEval); latency per frame, FPS and depth activation rate.
+- **Fair comparison:** detections and depth maps are computed once and cached, so all strategies see the same inputs and differ only in *when* depth is used. Latency = detector time + tracking time + depth time on frames that use depth.
+- **Statistics:** 95% paired bootstrap confidence intervals (10,000 resamples).
+- **Hardware:** NVIDIA GPU on Chameleon Cloud.
+
+![Qualitative results](report/figs/qualitative.png)
+*Top: MOT17-09, depth off when people are apart (A = 0.00, 14 ms) and on when two people overlap (A = 0.97, 87 ms). Bottom: MOT20-05 dense crowd and DanceTrack, depth on. Demo runs at τ = 0.70, qualitative only.*
 
 ## Final results (held-out splits)
 
-| Benchmark | Strategy | HOTA | IDF1 | IDSW | Depth used | ms/frame | FPS |
+| Benchmark | Strategy | HOTA ↑ | IDF1 ↑ | IDSW ↓ | Depth used | ms/frame ↓ | FPS ↑ |
 |---|---|---:|---:|---:|---:|---:|---:|
 | MOT17 | No depth | 46.61 | 54.89 | 143 | 0% | 12.0 | 83.0 |
 | MOT17 | Always-on depth | 46.43 | 54.76 | 136 | 100% | 62.4 | 16.0 |
@@ -42,8 +61,49 @@ Design rationale (useful for the report and the final presentation): **[DESIGN.m
 | DanceTrack | Always-on depth | 35.71 | 38.82 | 2027 | 100% | 66.5 | 15.0 |
 | DanceTrack | **On-demand (τ = 0.80)** | **36.56** | **39.83** | **1985** | **15.7%** | **22.1** | **45.2** |
 
-On-demand depth is 3.0–4.35× faster than always-on depth with HOTA comparable to no depth; no statistically significant accuracy gain over no depth or over budget-matched fixed-rate depth was established. Thresholds were selected on the tuning splits (`train_half` / DanceTrack `train`) and are reported on the held-out splits (`val_half` / DanceTrack `val`). Unzip `results_small_v3.zip`, then rebuild the report tables and figures from `results/` with `python report/make_report_figures.py`.
+![Accuracy vs cost](report/figs/acc_vs_cost.png)
 
+### Key findings
+
+- **Depth is rarely needed.** On-demand depth ran on only **4.4% (MOT17), 7.0% (MOT20) and 15.7% (DanceTrack)** of frames, avoiding 84–96% of depth calls.
+- **Much faster than always-on depth:** **4.35×, 3.81× and 3.00×** faster (latency down 77.0%, 73.7% and 66.7%). It adds only 2.3–8.3 ms per frame over no depth.
+- **Accuracy is kept.** HOTA stays within 0.03 of no depth on all three benchmarks. Bootstrap differences vs no depth: −0.04 [−0.21, +0.12], −0.02 [−0.07, +0.03], −0.15 [−0.69, +0.42].
+- **Always-on depth can hurt.** On DanceTrack it significantly lowered HOTA (−0.90 [−1.90, −0.01]); on-demand depth did not.
+- **The tuned threshold beats the hand-picked one.** Compared with the original τ = 0.70, the selected thresholds give the same held-out HOTA (within 0.05) with much less depth (11.0% → 4.4% on MOT17, 13.4% → 7.0% on MOT20, 24.6% → 15.7% on DanceTrack).
+
+### Why accuracy did not improve
+
+Depth changed a matching decision in only 0.27–1.27% of frames, and when it did, it hurt about twice as often as it helped. The ambiguity score finds the right frames (ROC-AUC 0.92–0.99), but when two people overlap their boxes share pixels and their depth values mix. On MOT17 and MOT20 most errors come from detection rather than association (DetA 39.1 / 21.2 vs AssA 56.2 / 33.9), which depth cannot fix. In the DanceTrack ablation, a gentler depth weight (0.25) was the only setting with a significant gain over no depth (+0.38 HOTA), a promising direction for future work.
+
+## Limitations
+
+- No statistically significant HOTA gain over no depth, or over fixed-rate depth at the same budget, was established.
+- The ambiguity score says when matching is uncertain, not whether depth will be correct.
+- Monocular depth is relative and mixes values when boxes overlap.
+- Thresholds differ by benchmark (0.80–0.85) and may need retuning for new scenes.
+- The detector was not fine-tuned and no appearance features were used; each setting was run once.
+- Latency was rebuilt from cached per-frame timings on a server GPU, not measured end-to-end on an edge device.
+
+## Future work
+
+- Predict when depth will *help*, not only when matching is ambiguous.
+- Confirm the gentler depth weight on tuning data and measure per-person depth with segmentation masks.
+- Combine the trigger with appearance (ReID) features.
+- Measure end-to-end latency and energy on an edge device such as a Jetson.
+- Extend the trigger to other costly sensors such as radar or mmWave.
+
+## Project materials
+
+| Item | Link |
+|---|---|
+| Final report (PDF) | [docs/CSCE585_Final_Report.pdf](docs/CSCE585_Final_Report.pdf) (LaTeX source and figure script in [report/](report/)) |
+| Presentation slides (PDF) | [docs/CSCE585_Final_Presentation.pdf](docs/CSCE585_Final_Presentation.pdf) |
+| Video presentation | https://drive.google.com/file/d/1H6ivd22TXiXystUIgB0dwPGyH5ICL6k0/view?usp=drive_link |
+| Experimental data and logs | [results/](results/) (also as [results_small_v3.zip](results_small_v3.zip)): per-run metrics (`*.json`), timings, `summary_grouped.csv`, `significance.csv`, `selected_thresholds.csv` for every benchmark and split |
+| Datasets (public) | MOT17 / MOT20: https://motchallenge.net · DanceTrack: https://dancetrack.github.io (downloaded by `scripts/chameleon_run.sh`) |
+| Models (downloaded automatically) | `yolov8s.pt` (Ultralytics), `depth-anything/Depth-Anything-V2-Small-hf` (Hugging Face) |
+
+To rebuild the report tables and figures from `results/`: `python report/make_report_figures.py`. The sections below explain how to set up the code and reproduce every experiment.
 
 ---
 
