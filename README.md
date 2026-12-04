@@ -23,7 +23,7 @@ Design rationale (useful for the report and the final presentation): **[DESIGN.m
 |---|---|
 | Final report (PDF) | [docs/CSCE585_Final_Report.pdf](docs/CSCE585_Final_Report.pdf) (LaTeX source and figure script in [report/](report/)) |
 | Presentation slides (PDF) | [docs/CSCE585_Final_Presentation.pdf](docs/CSCE585_Final_Presentation.pdf) |
-| Video presentation (5 min) | https://youtu.be/REPLACE_WITH_VIDEO_ID |
+| Video presentation | https://drive.google.com/file/d/1H6ivd22TXiXystUIgB0dwPGyH5ICL6k0/view?usp=drive_link |
 | Experimental data and logs | [results_small_v3.zip](results_small_v3.zip) (unzip to get `results/`): per-run metrics (`*.json`), timings, `summary_grouped.csv`, `significance.csv`, `selected_thresholds.csv` for every benchmark and split |
 | Datasets (public) | MOT17 / MOT20: https://motchallenge.net · DanceTrack: https://dancetrack.github.io (downloaded by `scripts/chameleon_run.sh`) |
 | Models (downloaded automatically) | `yolov8s.pt` (Ultralytics), `depth-anything/Depth-Anything-V2-Small-hf` (Hugging Face) |

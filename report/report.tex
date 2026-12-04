@@ -33,7 +33,7 @@
 \newcommand{\repourl}{https://github.com/Aklan-coder/on-demand-depth-mot}
 \newcommand{\slidesurl}{https://github.com/Aklan-coder/on-demand-depth-mot/blob/main/docs/CSCE585_Final_Presentation.pdf}
 \newcommand{\resultsurl}{https://github.com/Aklan-coder/on-demand-depth-mot/blob/main/results_small_v3.zip}
-\newcommand{\videourl}{https://youtu.be/REPLACE_WITH_VIDEO_ID}
+\newcommand{\videourl}{https://drive.google.com/file/d/1H6ivd22TXiXystUIgB0dwPGyH5ICL6k0/view?usp=drive_link}
 % ---------------------------------------------------
 
 \title{On-Demand Depth Estimation for Efficient Multi-Object Tracking}
@@ -54,7 +54,7 @@ Monocular depth can help a multi-object tracker separate people who overlap, but
 Code \& documentation:\\ \url{\repourl}\\
 Results, metrics and logs: \href{\resultsurl}{\texttt{results\_small\_v3.zip} in the repository}\\
 Slides (PDF): \href{\slidesurl}{\texttt{docs/} in the repository}\\
-Video (5 min): \url{\videourl}}}
+Video:\\ \url{\videourl}}}
 
 \section{Introduction}
 Multi-object tracking (MOT) detects every person in a video and keeps the same identity on each one across frames. It underpins surveillance, autonomous driving, crowd-navigating robots and sports analytics. Most practical trackers follow the tracking-by-detection paradigm: a detector finds people in each frame and a tracker links the new detections to existing tracks~\citep{bewley2016sort,zhang2022bytetrack}. Linking is easy when people are far apart and hard when they cross or occlude each other; the result is an \emph{identity switch}, where two people swap IDs.
