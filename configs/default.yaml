@@ -9,7 +9,7 @@ dataset:
 
 paths:
   cache_dir: cache              # detection + depth caches (a few hundred MB)
-  results_dir: results          # tracker outputs, TrackEval results, summary.csv, plots
+  results_dir: data/results          # tracker outputs, TrackEval results, summary.csv, plots
   trackeval: null               # path to a cloned TrackEval folder if not pip-installed
 
 # The 7 MOT17 training sequences (the only ones with public ground truth).

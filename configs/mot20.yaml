@@ -9,7 +9,7 @@ dataset:
   benchmark: MOT20              # TrackEval: adds MOT20's extra distractor class
 
 paths:
-  results_dir: results/mot20
+  results_dir: data/results/mot20
 
 sequences: [MOT20-01, MOT20-02, MOT20-03, MOT20-05]
 

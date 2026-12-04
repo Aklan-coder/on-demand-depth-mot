@@ -33,21 +33,21 @@ if [ ! -f data/MOT20/train/MOT20-01/seqinfo.ini ]; then
   unzip -q data/MOT20.zip -d data && rm data/MOT20.zip
 fi
 CFG="--config configs/mot20.yaml"
-python -m odmot $CFG check
-python -m odmot $CFG estimate
+python run.py $CFG check
+python run.py $CFG estimate
 
 echo "== Caching (detector, then depth)"
-python -m odmot $CFG cache-det
-python -m odmot $CFG cache-depth
+python run.py $CFG cache-det
+python run.py $CFG cache-depth
 
 echo "== Experiments (all frames: nothing was tuned on MOT20)"
-python -m odmot $CFG sweep --split full
-python -m odmot $CFG analyze --split full
-python -m odmot $CFG demo --seq MOT20-02 --frames 150 --policy od_margin_thr0.7 \
-  --video results/demo_MOT20-02.mp4 || echo "(demo failed - not critical)"
+python run.py $CFG sweep --split full
+python run.py $CFG analyze --split full
+python run.py $CFG demo --seq MOT20-02 --frames 150 --policy od_margin_thr0.7 \
+  --video data/results/demo_MOT20-02.mp4 || echo "(demo failed - not critical)"
 
 echo "== Packaging"
-nvidia-smi --query-gpu=name --format=csv,noheader > results/gpu_used.txt
-cd "$ROOT" && zip -qr ~/results_mot20.zip cache results configs/mot20.yaml
+nvidia-smi --query-gpu=name --format=csv,noheader > data/results/gpu_used.txt
+cd "$ROOT" && zip -qr ~/results_mot20.zip cache data/results configs/mot20.yaml
 ls -lh ~/results_mot20.zip
 echo "DONE. Copy ~/results_mot20.zip to your laptop."

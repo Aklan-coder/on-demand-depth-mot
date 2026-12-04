@@ -15,7 +15,7 @@ import numpy as np
 np.float = float; np.int = int
 _ref = sys.argv[sys.argv.index("--ref") + 1] if "--ref" in sys.argv else "../ByteTrack"
 REF = Path(_ref) / "yolox" / "tracker"
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from odmot.tracker import assign, ByteTracker, TrackerConfig
 from odmot.policies import DepthController, PolicyConfig
 from odmot.cache import SequenceCache

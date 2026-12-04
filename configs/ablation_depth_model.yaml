@@ -9,4 +9,4 @@ depth:
   input_size: 518
 
 paths:
-  results_dir: results/depth_base
+  results_dir: data/results/depth_base

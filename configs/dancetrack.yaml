@@ -12,7 +12,7 @@ dataset:
   benchmark: MOT17              # DanceTrack is scored with TrackEval's MOT17 setting
 
 paths:
-  results_dir: results/dancetrack
+  results_dir: data/results/dancetrack
 
 splits:
   train: {subset: train, frames: full, sequences: all, max_sequences: 10}

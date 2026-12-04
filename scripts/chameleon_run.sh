@@ -32,7 +32,7 @@ pip install -q torch torchvision            # Linux PyPI wheels include CUDA
 pip install -q -r requirements.txt
 python -c "import torch; assert torch.cuda.is_available(), 'CUDA not available'; print('torch', torch.__version__, 'GPU', torch.cuda.get_device_name(0))"
 python tests/test_pipeline.py | tail -1
-mkdir -p data results
+mkdir -p data/results
 
 get_mot17() {
   [ -f data/MOT17/train/MOT17-02-FRCNN/seqinfo.ini ] && return
@@ -64,17 +64,17 @@ get_dancetrack() {
 
 run_bench() {   # $1 = config, $2 = tune split, $3 = report split
   local CFG="--gpu --config $1"
-  python -m odmot $CFG check
-  python -m odmot $CFG estimate
-  python -m odmot $CFG cache-det
-  python -m odmot $CFG cache-depth
-  python -m odmot $CFG sweep --split "$2"
-  python -m odmot $CFG sweep --split "$3"
-  python -m odmot $CFG select --tune "$2" --report "$3"
-  python -m odmot $CFG analyze --split "$3"
+  python run.py $CFG check
+  python run.py $CFG estimate
+  python run.py $CFG cache-det
+  python run.py $CFG cache-depth
+  python run.py $CFG sweep --split "$2"
+  python run.py $CFG sweep --split "$3"
+  python run.py $CFG select --tune "$2" --report "$3"
+  python run.py $CFG analyze --split "$3"
   # Ablations use the threshold written in configs/ablations.yaml (0.7). After you have
   # looked at select's output, set it to the chosen value and re-run just this line.
-  python -m odmot $CFG sweep --split "$3" --tag ablation --policies configs/ablations.yaml
+  python run.py $CFG sweep --split "$3" --tag ablation --policies configs/ablations.yaml
 }
 
 for b in "${BENCHES[@]}"; do
@@ -87,11 +87,11 @@ for b in "${BENCHES[@]}"; do
   esac
 done
 
-python -m odmot --gpu demo --seq MOT17-09 --frames 150 --policy od_margin_thr0.7 \
-  --video results/demo_MOT17-09.mp4 || echo "(demo failed - not critical)"
+python run.py --gpu demo --seq MOT17-09 --frames 150 --policy od_margin_thr0.7 \
+  --video data/results/demo_MOT17-09.mp4 || echo "(demo failed - not critical)"
 
 echo "== Packaging"
-nvidia-smi --query-gpu=name --format=csv,noheader > results/gpu_used.txt
-cd "$ROOT" && zip -qr ~/results_gpu.zip results configs -x "results/*/_gt/*" "results/*/*/_gt/*"
+nvidia-smi --query-gpu=name --format=csv,noheader > data/results/gpu_used.txt
+cd "$ROOT" && zip -qr ~/results_gpu.zip data/results configs -x "data/results/*/_gt/*" "data/results/*/*/_gt/*"
 ls -lh ~/results_gpu.zip
 echo "DONE. Copy ~/results_gpu.zip to your laptop (scp), then delete the Chameleon lease."

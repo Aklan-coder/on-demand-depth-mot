@@ -15,7 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from odmot.cli import load_config, _build_detector, _build_depth          # noqa: E402
 from odmot.data import SeqInfo                                            # noqa: E402
 from odmot.live import run_live                                           # noqa: E402

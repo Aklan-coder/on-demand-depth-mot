@@ -1,0 +1,28 @@
+[project]
+name = "ondemand-depth-mot"
+version = "1.0.0"
+description = "On-demand monocular depth estimation for efficient multi-object tracking (CSCE 585 final project)"
+readme = "README.md"
+authors = [{ name = "Abdulahi Taiwo", email = "ataiwo@email.sc.edu" }]
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "torch>=2.1",
+    "torchvision>=0.16",
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "pandas>=2.0",
+    "matplotlib>=3.7",
+    "pyyaml>=6.0",
+    "opencv-python>=4.8",
+    "psutil>=5.9",
+    "ultralytics>=8.1",
+    "transformers>=4.45",
+    "trackeval @ git+https://github.com/JonathonLuiten/TrackEval",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

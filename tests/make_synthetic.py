@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from odmot.ambiguity import pairwise_iou  # noqa: E402
 from odmot.cache import depth_cache_path, det_cache_path  # noqa: E402
 

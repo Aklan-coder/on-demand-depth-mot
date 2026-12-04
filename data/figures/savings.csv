@@ -1,0 +1,4 @@
+benchmark,depth_calls_avoided_%,latency_reduction_%,speedup_vs_always,extra_ms_vs_no_depth
+MOT17,95.56,77.02,4.35,2.29
+MOT20,93.02,73.74,3.81,4.2
+DanceTrack,84.28,66.71,3.0,8.31
