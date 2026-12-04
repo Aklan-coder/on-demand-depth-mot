@@ -30,20 +30,18 @@ class YoloDetector:
     """
 
     def __init__(self, weights: str = "yolov8s.pt", imgsz: int = 1088, conf: float = 0.05,
-                 iou: float = 0.7, device: str = "cpu", threads: int = 0, max_det: int = 300):
+                 iou: float = 0.7, device: str = "cpu", threads: int = 0):
         import torch
         from ultralytics import YOLO
         if threads:
             torch.set_num_threads(threads)
         self.model = YOLO(weights)
         self.imgsz, self.conf, self.iou, self.device = imgsz, conf, iou, device
-        self.max_det = max_det          # ultralytics default 300; crowded MOT20 frames need more
         self.name = detector_name(weights, imgsz)
 
     def __call__(self, bgr: np.ndarray) -> np.ndarray:
         r = self.model.predict(bgr, imgsz=self.imgsz, conf=self.conf, iou=self.iou,
-                               classes=[0], device=self.device, max_det=self.max_det,
-                               verbose=False)[0]
+                               classes=[0], device=self.device, verbose=False)[0]
         if r.boxes is None or len(r.boxes) == 0:
             return np.zeros((0, 5), np.float32)
         xyxy = r.boxes.xyxy.cpu().numpy()

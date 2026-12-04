@@ -12,8 +12,13 @@ From this we label frames
     helped : depth produced more correct (or fewer wrong) matches than no depth
     hurt   : the reverse
 
-and measure, for each candidate score, how well it ranks those frames (ROC-AUC) and how
-many of them a given depth budget would catch ("recall at budget"). A fixed-rate
+and measure, for each candidate score, how well it ranks those frames and how many of them
+a given depth budget would catch ("recall at budget").
+
+Ranking quality is reported two ways. ROC-AUC (0.5 = random) is easy to read but flatters
+a score when positives are rare - and here they are (depth changes ~1% of frames on
+MOT17). Average precision (PR-AUC) is the honest companion: its random baseline equals
+the positive rate, so always quote it together with `rate`. A fixed-rate
 policy catches, in expectation, the same fraction of them as its budget - the diagonal.
 This analysis is independent of the full tracking metrics and explains them.
 """
@@ -36,6 +41,25 @@ def roc_auc(score: np.ndarray, label: np.ndarray) -> float:
         return float("nan")
     ranks = pd.Series(score).rank(method="average").to_numpy()
     return float((ranks[label].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
+
+
+def average_precision(score: np.ndarray, label: np.ndarray) -> float:
+    """Area under the precision-recall curve (step-wise, ties grouped); NaN if no positives.
+    A random score scores about the positive rate."""
+    label = np.asarray(label).astype(bool)
+    score = np.asarray(score, float)
+    n_pos = int(label.sum())
+    if n_pos == 0:
+        return float("nan")
+    order = np.argsort(-score, kind="stable")
+    s, y = score[order], label[order]
+    tp = np.cumsum(y)
+    k = np.arange(1, len(y) + 1)
+    last = np.r_[s[1:] != s[:-1], True]     # last index of each tie group
+    tp, k = tp[last], k[last]
+    prec, rec = tp / k, tp / n_pos
+    rec_prev = np.r_[0.0, rec[:-1]]
+    return float(np.sum((rec - rec_prev) * prec))
 
 
 def recall_at_budget(score: np.ndarray, label: np.ndarray, budgets: np.ndarray) -> np.ndarray:
@@ -61,7 +85,7 @@ def analyze_frames(frames_csv: str | Path, out_dir: str | Path) -> dict:
     budgets = np.linspace(0, 1, 101)
     res = {"frames": int(len(df)),
            "rate": {lab: float(df[lab].mean()) for lab in labels},
-           "auc": {}, "recall_at_budget": {"budget": budgets.tolist()}}
+           "auc": {}, "ap": {}, "recall_at_budget": {"budget": budgets.tolist()}}
     if has_gt:
         res["net_matches_fixed_by_depth"] = int(
             (df["correct_with"] - df["correct_without"]).sum())
@@ -69,7 +93,9 @@ def analyze_frames(frames_csv: str | Path, out_dir: str | Path) -> dict:
         if s not in df:
             continue
         sc = df[s].to_numpy(float)
+        sc = np.nan_to_num(sc, nan=0.0)
         res["auc"][s] = {lab: roc_auc(sc, df[lab].to_numpy()) for lab in labels}
+        res["ap"][s] = {lab: average_precision(sc, df[lab].to_numpy()) for lab in labels}
         tgt = "helped" if has_gt else "changed"
         res["recall_at_budget"][s] = recall_at_budget(sc, df[tgt].to_numpy(), budgets).tolist()
     res["recall_at_budget"]["target"] = "helped" if has_gt else "changed"
@@ -88,6 +114,11 @@ def format_analysis(res: dict) -> str:
     lines.append("ROC-AUC of each score for predicting those frames (0.5 = random):")
     for s, a in res["auc"].items():
         lines.append("  " + f"{s:<7s} " + "  ".join(f"{k}={v:.3f}" for k, v in a.items()))
+    if res.get("ap"):
+        lines.append("Average precision (PR-AUC); random = the positive rate shown in brackets:")
+        for s, a in res["ap"].items():
+            lines.append("  " + f"{s:<7s} " + "  ".join(
+                f"{k}={v:.3f} ({res['rate'][k]:.3f})" for k, v in a.items()))
     b = np.array(res["recall_at_budget"]["budget"])
     tgt = res["recall_at_budget"]["target"]
     for budget in (0.1, 0.2, 0.3):

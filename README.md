@@ -1,51 +1,13 @@
-# When Is Depth Worth Computing for Multi-Object Tracking?
+# On-Demand Depth Estimation for Efficient Multi-Object Tracking
 
 **On-demand monocular depth based on association difficulty.** CSCE 585 (Machine Learning Systems) project, Abdulahi Taiwo.
 
 A ByteTrack tracker on YOLOv8 detections calls **Depth Anything V2** only when its
-**ambiguity score** says depth could change an association. It is evaluated on MOT17
-against no depth, depth on every frame, depth every N frames, and free pseudo-depth,
+**ambiguity score** says depth could change an association. It is evaluated on **MOT17, MOT20 and DanceTrack**
+against no depth, depth on every frame, depth every N frames (all start frames), a
+random trigger at the same budget, free pseudo-depth and an oracle trigger,
 using tracking metrics (HOTA, IDF1, AssA, ID switches) and system metrics
 (latency, FPS, memory, depth invocation rate).
-
-
-
-
-## Research Results
-
-**71% lower GPU processing latency with comparable tracking accuracy.**
-
-This project implements ambiguity-driven, on-demand monocular depth estimation for multi-object tracking using YOLOv8s, ByteTrack, and Depth Anything V2.
-
-Evaluated on seven MOT17 sequences (5,316 frames) using an NVIDIA Quadro RTX 6000 GPU.
-
-### Performance Comparison
-
-| Method | Depth Usage | HOTA ↑ | IDF1 ↑ | ID Switches ↓ | Latency ↓ | FPS ↑ |
-|---|---:|---:|---:|---:|---:|---:|
-| No Depth | 0% | 46.61 | 54.89 | 143 | 12.8 ms | 78 |
-| Always Depth | 100% | 46.73 | 55.24 | 138 | 63.1 ms | 16 |
-| Fixed-Rate (N=10) | 10.1% | 46.52 | 54.83 | 145.8 | 18.1 ms | 55 |
-| Random Trigger | 11.5% | 46.46 | 54.79 | 143.8 | 18.1 ms | 55 |
-| **On-Demand (Ours)** | **11.5%** | **46.63** | **54.97** | **146** | **18.1 ms** | **55** |
-
-### Key Findings
-
-- **71% lower GPU latency:** 63.1 ms/frame to 18.1 ms/frame compared with always-on depth.
-- **3.4× higher throughput:** Approximately 55 FPS versus 16 FPS.
-- **Selective depth computation:** Only 11.5% of frames required depth estimation.
-- **Ambiguity detection:** ROC-AUC of 0.94 for identifying frames where depth changes matching decisions.
-- **Comparable tracking accuracy:** HOTA 46.63 versus 46.73 for always-depth.
-
-### Limitations
-
-Accuracy improvements over the no-depth baseline were small. On-demand depth produced 146 identity switches versus 143 for no-depth, and performance varied across video sequences.
-
-The main demonstrated contribution is computational efficiency while maintaining comparable tracking accuracy, rather than a large improvement in tracking accuracy.
-
-*Results are from preliminary MOT17 evaluation, with thresholds tuned on training halves and performance reported on held-out validation halves.*
-
-
 
 ```
 frame ─► YOLOv8 ─► Kalman predict ─► similarity matrix ─► ambiguity score ─┬─ low ──► associate (IoU)
@@ -54,6 +16,89 @@ frame ─► YOLOv8 ─► Kalman predict ─► similarity matrix ─► ambigu
 ```
 
 Design rationale (useful for the report and the final presentation): **[DESIGN.md](DESIGN.md)**.
+
+## Project materials
+
+| Item | Link |
+|---|---|
+| Final report (PDF) | [docs/CSCE585_Final_Report.pdf](docs/CSCE585_Final_Report.pdf) (LaTeX source and figure script in [report/](report/)) |
+| Presentation slides (PDF) | [docs/CSCE585_Final_Presentation.pdf](docs/CSCE585_Final_Presentation.pdf) |
+| Video presentation (5 min) | https://youtu.be/REPLACE_WITH_VIDEO_ID |
+| Experimental data and logs | [results_small_v3.zip](results_small_v3.zip) (unzip to get `results/`): per-run metrics (`*.json`), timings, `summary_grouped.csv`, `significance.csv`, `selected_thresholds.csv` for every benchmark and split |
+| Datasets (public) | MOT17 / MOT20: https://motchallenge.net · DanceTrack: https://dancetrack.github.io (downloaded by `scripts/chameleon_run.sh`) |
+| Models (downloaded automatically) | `yolov8s.pt` (Ultralytics), `depth-anything/Depth-Anything-V2-Small-hf` (Hugging Face) |
+
+## Final results (held-out splits)
+
+| Benchmark | Strategy | HOTA | IDF1 | IDSW | Depth used | ms/frame | FPS |
+|---|---|---:|---:|---:|---:|---:|---:|
+| MOT17 | No depth | 46.61 | 54.89 | 143 | 0% | 12.0 | 83.0 |
+| MOT17 | Always-on depth | 46.43 | 54.76 | 136 | 100% | 62.4 | 16.0 |
+| MOT17 | **On-demand (τ = 0.85)** | **46.64** | **54.91** | **142** | **4.4%** | **14.3** | **69.8** |
+| MOT20 | No depth | 26.77 | 36.63 | 616 | 0% | 15.5 | 64.7 |
+| MOT20 | Always-on depth | 26.70 | 36.62 | 623 | 100% | 74.9 | 13.4 |
+| MOT20 | **On-demand (τ = 0.80)** | **26.74** | **36.66** | **622** | **7.0%** | **19.7** | **50.9** |
+| DanceTrack | No depth | 36.57 | 39.62 | 1984 | 0% | 13.8 | 72.3 |
+| DanceTrack | Always-on depth | 35.71 | 38.82 | 2027 | 100% | 66.5 | 15.0 |
+| DanceTrack | **On-demand (τ = 0.80)** | **36.56** | **39.83** | **1985** | **15.7%** | **22.1** | **45.2** |
+
+On-demand depth is 3.0–4.35× faster than always-on depth with HOTA comparable to no depth; no statistically significant accuracy gain over no depth or over budget-matched fixed-rate depth was established. Thresholds were selected on the tuning splits (`train_half` / DanceTrack `train`) and are reported on the held-out splits (`val_half` / DanceTrack `val`). Unzip `results_small_v3.zip`, then rebuild the report tables and figures from `results/` with `python report/make_report_figures.py`.
+
+
+---
+
+## 0. Final-phase experiments: benchmarks, threshold, ablations
+
+| Benchmark | Why | Config | Tune on | Report on |
+|---|---|---|---|---|
+| MOT17 | ordinary street scenes; 2D matching mostly works | `configs/default.yaml` | `train_half` | `val_half` |
+| MOT20 | very crowded scenes; many more ambiguous frames | `configs/mot20.yaml` | `train_half` | `val_half` |
+| DanceTrack | look-alike dancers, heavy overlap, non-linear motion; hardest case for IoU + Kalman | `configs/dancetrack.yaml` | `train` (10 videos) | `val` (all 25) |
+
+On a GPU node, `bash scripts/chameleon_run.sh` runs all three (or e.g. `... mot20`).
+Per benchmark it does:
+
+```bash
+C="--gpu --config configs/mot20.yaml"
+python -m odmot $C check && python -m odmot $C cache-det && python -m odmot $C cache-depth
+python -m odmot $C sweep --split train_half            # tuning split
+python -m odmot $C sweep --split val_half              # report split
+python -m odmot $C select --tune train_half --report val_half   # threshold, chosen on tune only
+python -m odmot $C analyze --split val_half            # does the score find the right frames?
+python -m odmot $C sweep --split val_half --tag ablation --policies configs/ablations.yaml
+```
+
+**Threshold (was a single 0.7).** The main sweep runs the margin score from 0.30 to 0.95
+in steps of 0.05, plus the crowd and hybrid scores. `select` picks each design's threshold
+on the tuning split, reports that same setting on the report split, and draws
+`threshold_sensitivity.png` (HOTA, HOTA minus fixed-rate at the same budget, depth rate
+and ID switches vs. threshold, both splits, chosen value marked).
+
+**Ablations** (`configs/ablations.yaml`, one component changed at a time). Set its
+threshold to the one `select` chose for that benchmark before the final run.
+
+| Ablation | Question |
+|---|---|
+| oracle trigger | How much is perfect *timing* worth with this depth and matching rule? (optimistic upper bound) |
+| depth weight 0 … 4 (also for always-depth) | Is the weight tuned? (w = 0 must equal no depth: sanity check) |
+| depth memory: staleness 1 … 60, momentum 0 / 0.5 / 0.8 | Does the track's stored depth matter? |
+| hold 0 … 10 frames after a trigger | Does getting depth *before* a crossing help? |
+| depth in second association on / off | Where should depth enter matching? |
+| per-box depth vs. depth *rank* in the frame | Is Depth Anything's frame-to-frame scale drift the problem? |
+| pseudo-depth on frames without real depth | Can a free cue fill the gaps? |
+| crowd / hybrid score at a similar budget | Is the margin score what matters? |
+| Depth Anything V2 Base / smaller input (`configs/ablation_depth_model.yaml`) | Depth quality vs. cost |
+
+**Statistics.** Every table carries uncertainty:
+* fixed-rate is run from every start frame and random from 5 seeds; `summary_grouped.csv`
+  averages them and keeps the min-max ("schedule noise");
+* `significance.csv`: for every design, the paired difference to **no depth** and to the
+  **fixed-rate curve at the same depth rate**, per evaluation unit, with a 95% bootstrap
+  interval and the number of units won. Units are videos (DanceTrack, 25) or, for the
+  small benchmarks, each video cut into pieces (`evaluation.ci_unit: chunk`);
+* `per_sequence.csv`: every policy on every video;
+* `analyze` reports average precision (PR-AUC) next to ROC-AUC, because the frames where
+  depth changes a match are rare (~1% on MOT17) and ROC-AUC flatters a score then.
 
 ---
 
@@ -66,13 +111,13 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
-python tests\test_pipeline.py        # should end with "10 tests passed"
+python tests\test_pipeline.py        # should end with "14 tests passed"
 ```
 
 The YOLOv8 weights (~22 MB) and the Depth Anything V2 Small weights (~100 MB) download
 automatically on first use.
 
-## 2. Get MOT17
+## 2. Get the data (MOT17; MOT20 and DanceTrack: see section 0 and their configs)
 
 1. Download **MOT17.zip** (about 5.5 GB) from <https://motchallenge.net/data/MOT17/>.
 2. Unzip it so that this file exists: `data\MOT17\train\MOT17-02-FRCNN\seqinfo.ini`.
@@ -159,14 +204,18 @@ the simulated latency matches reality.
 | `no_depth` | never (plain ByteTrack) |
 | `pseudo_depth` | PD-SORT-style pseudo-depth from box bottoms, every frame (free) |
 | `always_depth` | Depth Anything on every frame |
-| `fixed_N<k>` | Depth Anything every k frames |
+| `fixed_N<k>_off<o>` | Depth Anything every k frames, starting at frame o (all offsets are run and averaged) |
+| `random_r<p>_s<seed>` | Depth Anything on each frame with probability p (budget-matched control) |
+| `oracle` | depth in matching only where it fixes a match vs. ground truth (optimistic upper bound; tracks observe depth every frame) |
 | `od_margin_thr<t>` | **ours**: when the margin ambiguity score ≥ t |
 | `od_crowd_thr<t>`, `od_hybrid_thr<t>` | alternative ambiguity scores |
 | `od_margin_hold_…` | keep depth on for a few frames after a trigger |
 | `od_margin_pd_…` | on-demand depth, with pseudo-depth on all other frames |
 
-A list value in the config (for example `threshold: [0.5, 0.7]`) expands into a sweep. Use
-`--only "no_depth,od_margin*"` to run a subset.
+A list value in the config (for example `threshold: [0.5, 0.7]`, or
+`tracker: {depth_weight: [0, 2]}` for a per-policy ablation) expands into a sweep;
+`offset: all` runs every start frame of a fixed schedule. Use `--only "no_depth,od_margin*"`
+to run a subset, and `--policies file.yaml` to run another policy list (e.g. the ablations).
 
 ## 6. Tests and verification
 

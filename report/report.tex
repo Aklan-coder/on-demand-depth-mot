@@ -1,0 +1,380 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[letterpaper,top=1in,textwidth=6.875in,textheight=8.875in,columnsep=0.3125in,centering]{geometry}
+\usepackage{mathptmx}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,multirow}
+\usepackage[table]{xcolor}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue!60!black]{hyperref}
+\usepackage{titlesec}
+\titleformat{\section}{\normalfont\fontsize{12}{14}\bfseries}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalfont\fontsize{11}{13}\bfseries}{\thesubsection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{8pt}{4pt}
+\titlespacing*{\subsection}{0pt}{6pt}{3pt}
+\setlist{nosep,leftmargin=*}
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\topfraction}{0.9}\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.07}\renewcommand{\floatpagefraction}{0.85}
+\renewcommand{\dblfloatpagefraction}{0.85}\setcounter{topnumber}{3}\setcounter{dbltopnumber}{3}
+\definecolor{garnet}{HTML}{73000A}
+\renewenvironment{abstract}{\centerline{\fontsize{12}{14}\bfseries Abstract}\vspace{0.5ex}\noindent\itshape\ignorespaces}{\par\vspace{1ex}}
+\makeatletter
+\renewcommand\maketitle{\twocolumn[{\centering
+  {\fontsize{14}{17}\bfseries \@title\par}\vspace{0.25in}
+  {\large \@author\par}\vspace{0.3in}}]}
+\makeatother
+
+% ---------------- links (edit here) ----------------
+\newcommand{\repourl}{https://github.com/Aklan-coder/on-demand-depth-mot}
+\newcommand{\slidesurl}{https://github.com/Aklan-coder/on-demand-depth-mot/blob/main/docs/CSCE585_Final_Presentation.pdf}
+\newcommand{\resultsurl}{https://github.com/Aklan-coder/on-demand-depth-mot/blob/main/results_small_v3.zip}
+\newcommand{\videourl}{https://youtu.be/REPLACE_WITH_VIDEO_ID}
+% ---------------------------------------------------
+
+\title{On-Demand Depth Estimation for Efficient Multi-Object Tracking}
+\author{Abdulahi Taiwo\\
+{\normalsize Department of Computer Science and Engineering, University of South Carolina}\\
+{\normalsize \texttt{ataiwo@email.sc.edu}}\\[3pt]
+{\small CSCE 585: Machine Learning Systems --- Final Project Report}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Monocular depth can help a multi-object tracker separate people who overlap, but running a depth network on every frame is expensive. We ask when depth is actually worth computing. We add an ambiguity monitor to ByteTrack that reuses the association similarities the tracker already computes: when a track or a detection has two nearly equally good candidate matches, the frame is ambiguous and Depth Anything~V2 is run; otherwise the frame is tracked in 2D only. We compare this on-demand policy with no depth, always-on depth, fixed-rate and random schedules and pseudo-depth on MOT17, MOT20 and DanceTrack, selecting the trigger threshold on separate tuning data and reporting on held-out data. On-demand depth runs on only 4.4--15.7\% of frames and is 3.0--4.35$\times$ faster than always-on depth while keeping HOTA within 0.03 of the no-depth tracker; always-on depth significantly lowers HOTA on DanceTrack, whereas on-demand depth does not. No significant accuracy gain over no depth or over budget-matched fixed-rate scheduling is established, because depth changes an assignment in at most 1.3\% of frames and then hurts more often than it helps. Our results show that deciding when to compute depth removes most of its cost without losing accuracy.
+\end{abstract}
+
+\noindent\fbox{\parbox{\dimexpr\columnwidth-2\fboxsep-2\fboxrule}{\small\raggedright
+\textbf{Project materials.}\\
+Code \& documentation:\\ \url{\repourl}\\
+Results, metrics and logs: \href{\resultsurl}{\texttt{results\_small\_v3.zip} in the repository}\\
+Slides (PDF): \href{\slidesurl}{\texttt{docs/} in the repository}\\
+Video (5 min): \url{\videourl}}}
+
+\section{Introduction}
+Multi-object tracking (MOT) detects every person in a video and keeps the same identity on each one across frames. It underpins surveillance, autonomous driving, crowd-navigating robots and sports analytics. Most practical trackers follow the tracking-by-detection paradigm: a detector finds people in each frame and a tracker links the new detections to existing tracks~\citep{bewley2016sort,zhang2022bytetrack}. Linking is easy when people are far apart and hard when they cross or occlude each other; the result is an \emph{identity switch}, where two people swap IDs.
+
+Motion-only trackers such as SORT and ByteTrack~\citep{bewley2016sort,zhang2022bytetrack} are fast but cannot tell who is in front when boxes overlap. Appearance-based trackers~\citep{wojke2017deepsort,aharon2022botsort} add a re-identification network, which costs computation and fails on look-alike people. Depth-aware trackers use depth to separate overlapping people~\citep{wu2024depthmot,grasptrack2025,deptrmot2025}, but they typically compute depth on every frame, although most frames contain no ambiguity at all. Cheap pseudo-depth from box position~\citep{liu2023sparsetrack,pdsort2025} avoids the cost but is coarse.
+
+This project asks: \emph{when is monocular depth worth computing in MOT, and can depth triggered by association ambiguity keep tracking accuracy while substantially reducing latency?} Our hypothesis was that depth only matters in the few frames where 2D association is ambiguous, so computing it only there should keep the accuracy of a depth-aware tracker at a fraction of its cost. The idea of computing an expensive cue only when it is needed has been explored for appearance features~\citep{whenreid2024}; we study it for depth. Our contributions are:
+\begin{itemize}
+\item An ambiguity monitor that reuses ByteTrack's gated association similarities to decide, per frame, whether to run Depth Anything~V2~\citep{yang2024dav2} (Section~\ref{sec:method}).
+\item A controlled comparison of depth schedules (no depth, always-on, fixed-rate, random, pseudo-depth, on-demand) on three benchmarks of increasing association difficulty, with thresholds chosen on separate tuning data and paired bootstrap confidence intervals (Sections~\ref{sec:setup}--\ref{sec:results}).
+\item An analysis of why sparse depth preserved but did not improve accuracy, and an ablation of the depth-association design (Sections~\ref{sec:why}--\ref{sec:ablation}).
+\end{itemize}
+
+\section{Related Work}
+\textbf{Tracking by detection.} SORT~\citep{bewley2016sort} combines a Kalman filter~\citep{kalman1960} with Hungarian assignment~\citep{kuhn1955} on box overlap (IoU). DeepSORT~\citep{wojke2017deepsort} and BoT-SORT~\citep{aharon2022botsort} add appearance embeddings. ByteTrack~\citep{zhang2022bytetrack} keeps low-confidence detections and uses them in a second association stage to recover occluded people; we build on it.
+
+\textbf{Depth for association.} SparseTrack~\citep{liu2023sparsetrack} and PD-SORT~\citep{pdsort2025} derive pseudo-depth from the bottom edge of each box. DepthMOT~\citep{wu2024depthmot}, GRASPTrack~\citep{grasptrack2025} and DepTR-MOT~\citep{deptrmot2025} use learned or monocular depth to resolve occlusions; DepTR-MOT notes that real-time depth estimation is computationally expensive. These methods use depth on every frame; we instead decide per frame whether to compute it.
+
+\textbf{Selective computation.} Recent work extracts ReID features only for detections that need them~\citep{whenreid2024}. Our work applies the same question to monocular depth, using association ambiguity as the trigger.
+
+\section{Method}\label{sec:method}
+Figure~\ref{fig:overview} summarizes the pipeline. Every frame passes through the standard 2D front end; the ambiguity monitor then decides whether the frame takes the fast 2D path or the depth path.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{figs/overview.png}
+\caption{\textbf{Ambiguity-triggered depth pipeline.} (01) YOLOv8s detects people and ByteTrack predicts each existing track with a Kalman filter and computes gated 2D similarities. (02) The ambiguity monitor compares each track's best and second-best valid similarity; the frame score $A_t$ is the maximum ratio. (03) If $A_t<\tau$ the frame is associated in 2D only (fast path); otherwise Depth Anything~V2 runs and the gated pairs are re-scored with depth and per-track depth memory (depth path). (04) Example outputs from separate demo runs with $\tau=0.70$ (qualitative only): low-ambiguity MOT20 frames stay on the fast path, while an ambiguous MOT20-05 frame ($A=0.90$) and a DanceTrack frame ($A=0.93$) trigger depth.}
+\label{fig:overview}
+\end{figure*}
+
+\subsection{Detection and 2D association}
+Each RGB frame is passed to YOLOv8s~\citep{jocher2023yolov8} (COCO-pretrained, not fine-tuned, input size 1088, person class), which returns boxes $(x_1,y_1,x_2,y_2)$ and confidences $c\ge0.05$. We re-implemented ByteTrack in NumPy so the monitor could be placed inside the association step. Detections are partitioned by confidence: boxes with $c\le0.10$ are not used; \emph{weak} boxes ($0.10<c<0.50$) are used only in a second stage to recover tracks left unmatched; \emph{strong} boxes ($c\ge0.50$) are matched first, and an unmatched strong box with $c\ge0.60$ may start a new track. The detector threshold (0.05) sits below the tracker's 0.10 limit so that no box the tracker can use is discarded; boxes between 0.05 and 0.10 do not enter matching or the ambiguity score.
+
+A constant-velocity Kalman filter predicts each track's box from its previous position and size (centre, aspect ratio, height); detection confidence is not part of the filter state. For track $i$ and strong detection $j$ the first-stage similarity is
+\begin{equation}
+s_{ij}=\mathrm{IoU}(\hat b_i, d_j)\cdot c_j ,
+\end{equation}
+following ByteTrack's score fusion on MOT17 and DanceTrack (IoU only on MOT20). A pair is valid if $s_{ij}\ge g$, with gate $g=0.20$ (0.30 on MOT20). Assignment uses the Hungarian method on cost $1-s_{ij}$. Lost tracks are kept for 30 frames.
+
+\subsection{Ambiguity monitor}
+Ambiguity is not the absence of a match but the presence of two nearly equal ones. For each track $i$ (row of the similarity matrix over strong detections) let $s_i^{(1)}\ge s_i^{(2)}$ be its two highest similarities. The track ratio is
+\begin{equation}
+r_i=\begin{cases} s_i^{(2)}/s_i^{(1)} & \text{if } s_i^{(2)}\ge g,\\ 0 & \text{otherwise.}\end{cases}
+\end{equation}
+The same ratio is computed for each detection (column) over tracks, and the frame score is the largest ratio over all rows and columns,
+\begin{equation}
+A_t=\max\big(\max_i r_i,\ \max_j r_j\big).
+\end{equation}
+A ratio near 0 means one clear candidate; a ratio near 1 means two almost equally plausible candidates, where a swap is likely. Depth is computed when $A_t\ge\tau$. One ambiguous track is enough to trigger depth for the whole frame. The score reuses similarities the tracker already computes, so it costs almost nothing.
+
+Table~\ref{tab:example} gives an illustrative example. Track 1 has a single valid candidate, so $r_1=0$. Track 2 matches boxes B and C with 0.72 and 0.68, giving $r_2=0.944$; box C is wanted by tracks 3 and 2 with 0.70 and 0.68, giving 0.971. Hence $A_t=0.971\ge0.85$ and depth is computed.
+
+\begin{table}[t]
+\centering\small
+\caption{\textbf{Illustrative similarity matrix} (not measured data) for three tracks and three strong detections. Values below the gate (0.20) are ignored. Row ratios are second-best/best per track; the implementation also checks columns (box C: $0.68/0.70=0.971$).}
+\label{tab:example}
+\begin{tabular}{lccc c}
+\toprule
+Track & Box A & Box B & Box C & Row ratio $r_i$\\
+\midrule
+ID 1 & 0.90 & \textcolor{gray}{0.05} & \textcolor{gray}{0.02} & 0\\
+ID 2 & \textcolor{gray}{0.03} & 0.72 & 0.68 & 0.944\\
+ID 3 & \textcolor{gray}{0.04} & 0.60 & 0.70 & 0.857\\
+\midrule
+\multicolumn{5}{l}{$A_t=\max(\text{rows},\text{columns})=0.971\ \ge\ \tau=0.85 \Rightarrow$ depth ON}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Depth-aware association}
+When triggered, Depth Anything~V2 Small~\citep{yang2024dav2} produces a relative inverse-depth map, which we normalize per frame to a \emph{nearness} map in $[0,1]$ (1 = closest) using the 2nd/98th percentiles. Each box's nearness $n_j$ is the median over its central region (middle 40\% of the width, 20--80\% of the height), which avoids most background pixels. Each track keeps a depth memory $n_i$, an exponential moving average (weight 0.5) of its matched boxes' nearness, ignored once it is older than 30 frames. The association cost becomes
+\begin{equation}
+C_{ij}=(1-s_{ij})+\lambda\,|n_i-n_j|,\qquad \lambda=0.5,
+\end{equation}
+applied only to pairs that already passed the 2D gate, so depth re-ranks plausible candidates but never creates a match that 2D association would reject. With $\tau>1$ the tracker reduces exactly to ByteTrack.
+
+\subsection{Threshold selection}
+The threshold $\tau$ was set to 0.70 by hand in an earlier milestone. For the final evaluation we treat it as a hyperparameter chosen on tuning data only: we sweep $\tau\in[0.30,0.95]$ (14 values on MOT17 and MOT20, 12 on DanceTrack) and pick the value with the highest tuning HOTA, breaking exact ties by lower depth use. All other settings (detector, ByteTrack thresholds, $\lambda$, memory length) were fixed beforehand.
+
+\section{Experimental Setup}\label{sec:setup}
+\textbf{Datasets and splits.} We use three benchmarks of increasing association difficulty (Table~\ref{tab:splits}). MOT17~\citep{milan2016mot16} contains street scenes, MOT20~\citep{dendorfer2020mot20} very dense crowds, and DanceTrack~\citep{sun2022dancetrack} dancers with similar appearance and non-linear motion. Because test-set labels are not public, we split the labelled data: the threshold is selected on the tuning split and every reported number comes from the held-out split, which was never used for selection.
+
+\begin{table}[t]
+\centering\small
+\caption{\textbf{Tuning and held-out splits.} The threshold is chosen on the tuning split; all results are reported on the held-out split.}
+\label{tab:splits}
+\begin{tabular}{lll}
+\toprule
+Benchmark & Tuning split & Held-out split\\
+\midrule
+MOT17 & 1st half of 7 train videos & 2nd half of the same videos\\
+MOT20 & 1st half of 4 train videos & 2nd half of the same videos\\
+DanceTrack & 10 train videos & all 25 validation videos\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.86\textwidth]{figs/qualitative.png}
+\caption{\textbf{Qualitative tracking outputs on the three benchmarks.} Each box is a tracked person with its ID; the banner shows the frame, whether depth is on, the ambiguity score $A_t$ and the time per frame; the inset (bottom right) is the Depth Anything~V2 map. \emph{Top left:} MOT17-09, frame 76, people well separated ($A_t=0.00$), so depth stays off (14\,ms). \emph{Top right:} the same video at frame 93, where the two pedestrians on the right overlap ($A_t=0.97$) and depth is triggered (87\,ms). \emph{Bottom left:} MOT20-05, a dense night-time crowd, depth on ($A_t=0.81$). \emph{Bottom right:} DanceTrack, dancers with similar clothing who move close together, depth on ($A_t=0.71$). These clips are demo runs with $\tau=0.70$ on a separate GPU and are qualitative only; reported numbers use the selected thresholds.}
+\label{fig:qual}
+\end{figure*}
+
+Figure~\ref{fig:qual} shows example frames from each benchmark and how the tracker switches between the fast path and the depth path.
+
+\textbf{Compared strategies.} \emph{No depth} (2D ByteTrack); \emph{always-on depth}; \emph{fixed-rate} depth every $N\in\{2,3,5,10,20,30,50\}$ frames, averaged over all start offsets; \emph{random} depth with probability $p\in\{0.05,0.1,0.2,0.3\}$, averaged over seeds; \emph{pseudo-depth} from box position, which uses no depth network; and \emph{on-demand} depth (ours). We also evaluated variants with other triggers (box crowding, hybrid), holding depth on for extra frames and pseudo-depth fallback; their full results are in the repository.
+
+\textbf{Metrics.} Tracking quality is measured with TrackEval~\citep{luiten2020trackeval}: HOTA~\citep{luiten2021hota} (primary; geometric mean of detection accuracy DetA and association accuracy AssA), IDF1~\citep{ristani2016idf1}, MOTA~\citep{bernardin2008clear} and identity switches (IDSW). Cost is measured as mean latency per frame (ms), frames per second and the depth activation rate (share of frames on which the depth network runs).
+
+\textbf{Fair comparison and timing.} Detections and depth maps are computed once and cached, so every strategy sees identical inputs and differs only in \emph{when} depth is used. Latency is reconstructed per frame as the recorded detector time, plus the measured tracking time, plus the recorded depth time on frames where depth is used. It is therefore not an end-to-end measurement. Experiments ran on an NVIDIA GPU node on Chameleon Cloud~\citep{keahey2020chameleon}.
+
+\textbf{Statistics.} Differences in HOTA are reported with 95\% paired bootstrap confidence intervals~\citep{efron1993bootstrap} (10{,}000 resamples) over evaluation units: 25 DanceTrack videos, and video chunks for MOT17 (28) and MOT20 (24), which have few videos. These sequence-level estimates can differ slightly from the whole-split differences in the tables. Each on-demand setting was run once.
+
+\section{Results}\label{sec:results}
+\subsection{Threshold selection}
+Figure~\ref{fig:threshold} shows the tuning sweep. Raising $\tau$ steadily lowers the share of frames that use depth, because fewer frames are ambiguous enough to pass, while tuning HOTA changes very little and peaks at 0.85 on MOT17 and 0.80 on MOT20 and DanceTrack. Table~\ref{tab:threshold} compares these values with the original 0.70. On held-out data HOTA stays within 0.05 of 0.70 on every benchmark, while depth use falls from 11.0\% to 4.4\% (MOT17), 13.4\% to 7.0\% (MOT20) and 24.6\% to 15.7\% (DanceTrack). The hand-picked threshold therefore worked but wasted computation. On MOT17, $\tau=0.90$ happened to score slightly higher on held-out data (46.685); we keep 0.85 because selecting on held-out results would bias the evaluation. The tuning curves are flat within about 0.2 HOTA on MOT17 and MOT20 and noisy on DanceTrack, so the selection mainly controls cost rather than accuracy.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/threshold.png}
+\caption{\textbf{Threshold sweep on the tuning splits.} Red: tuning HOTA (left axis); dotted grey: tuning HOTA of the no-depth tracker; blue dashed: depth activation rate (right axis); dashed grey vertical: the original $\tau=0.70$; green vertical: the selected $\tau$. Increasing $\tau$ reduces depth use sharply while HOTA stays nearly flat, so the selected thresholds keep accuracy at lower cost.}
+\label{fig:threshold}
+\end{figure*}
+
+\begin{table}[t]
+\centering\small
+\caption{\textbf{Original ($\tau=0.70$) vs.\ selected threshold} (bold) on the tuning and held-out splits. Depth = \% of frames using depth; ms = mean latency per frame.}
+\label{tab:threshold}
+\begin{tabular}{llcccc}
+\toprule
+Benchmark & Split & $\tau$ & HOTA & Depth (\%) & ms\\
+\midrule
+\multirow{4}{*}{MOT17} & \multirow{2}{*}{Tuning} & 0.70 & 47.724 & 11.2 & 17.6 \\
+ &  & \textbf{0.85} & \textbf{47.730} & \textbf{4.7} & \textbf{14.5} \\
+\cmidrule(l){2-6}
+ & \multirow{2}{*}{Held-out} & 0.70 & 46.591 & 11.0 & 17.6 \\
+ &  & \textbf{0.85} & \textbf{46.639} & \textbf{4.4} & \textbf{14.3} \\
+\midrule
+\multirow{4}{*}{MOT20} & \multirow{2}{*}{Tuning} & 0.70 & 29.452 & 11.4 & 21.5 \\
+ &  & \textbf{0.80} & \textbf{29.454} & \textbf{6.1} & \textbf{18.6} \\
+\cmidrule(l){2-6}
+ & \multirow{2}{*}{Held-out} & 0.70 & 26.731 & 13.4 & 23.5 \\
+ &  & \textbf{0.80} & \textbf{26.735} & \textbf{7.0} & \textbf{19.7} \\
+\midrule
+\multirow{4}{*}{DanceTrack} & \multirow{2}{*}{Tuning} & 0.70 & 36.411 & 26.4 & 34.0 \\
+ &  & \textbf{0.80} & \textbf{36.973} & \textbf{16.3} & \textbf{28.5} \\
+\cmidrule(l){2-6}
+ & \multirow{2}{*}{Held-out} & 0.70 & 36.603 & 24.6 & 26.8 \\
+ &  & \textbf{0.80} & \textbf{36.562} & \textbf{15.7} & \textbf{22.1} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Main results}
+Table~\ref{tab:main} compares the on-demand tracker with the two extremes on held-out data. On-demand HOTA is within 0.03 of no depth on all three benchmarks (46.64 vs.\ 46.61, 26.74 vs.\ 26.77, 36.56 vs.\ 36.57), and higher than always-on depth on all three. Always-on depth is the slowest strategy and, on DanceTrack, the least accurate (35.71 HOTA, 2{,}027 IDSW). The on-demand tracker does not win every metric: always-on depth has fewer identity switches on MOT17, and no depth is always fastest.
+
+\begin{table*}[t]
+\centering\small
+\caption{\textbf{Main results on the held-out splits.} On-demand (bold) uses the threshold selected on tuning data. It keeps HOTA close to no depth while using depth on 4.4--15.7\% of frames, at 3.0--4.35$\times$ lower latency than always-on depth.}
+\label{tab:main}
+\begin{tabular}{llccccccc}
+\toprule
+Benchmark & Strategy & HOTA $\uparrow$ & IDF1 $\uparrow$ & AssA $\uparrow$ & IDSW $\downarrow$ & Depth (\%) & ms/frame $\downarrow$ & FPS $\uparrow$\\
+\midrule
+\multirow{3}{*}{MOT17} & No depth & 46.61 & 54.89 & 56.15 & 143 & 0 & 12.0 & 83.0 \\
+ & Always-on & 46.43 & 54.76 & 55.71 & 136 & 100.0 & 62.4 & 16.0 \\
+ & \textbf{On-demand ($\tau{=}0.85$)} & \textbf{46.64} & \textbf{54.91} & \textbf{56.23} & \textbf{142} & \textbf{4.4} & \textbf{14.3} & \textbf{69.8} \\
+\midrule
+\multirow{3}{*}{MOT20} & No depth & 26.77 & 36.63 & 33.92 & 616 & 0 & 15.5 & 64.7 \\
+ & Always-on & 26.70 & 36.62 & 33.75 & 623 & 100.0 & 74.9 & 13.4 \\
+ & \textbf{On-demand ($\tau{=}0.80$)} & \textbf{26.74} & \textbf{36.66} & \textbf{33.83} & \textbf{622} & \textbf{7.0} & \textbf{19.7} & \textbf{50.9} \\
+\midrule
+\multirow{3}{*}{DanceTrack} & No depth & 36.57 & 39.62 & 22.88 & 1984 & 0 & 13.8 & 72.3 \\
+ & Always-on & 35.71 & 38.82 & 21.86 & 2027 & 100.0 & 66.5 & 15.0 \\
+ & \textbf{On-demand ($\tau{=}0.80$)} & \textbf{36.56} & \textbf{39.83} & \textbf{22.92} & \textbf{1985} & \textbf{15.7} & \textbf{22.1} & \textbf{45.2} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Computational efficiency}
+Table~\ref{tab:savings} quantifies the saving relative to always-on depth. On-demand depth avoids 84.3--95.6\% of depth calls and reduces latency by 66.7--77.0\%, a 3.00--4.35$\times$ speed-up. The latency reduction is smaller than the depth-call reduction because detection and tracking still run on every frame. The method is not faster than no depth: it adds 2.3--8.3\,ms per frame, most on DanceTrack, where ambiguity is most frequent.
+
+\begin{table}[t]
+\centering\small
+\caption{\textbf{Savings relative to always-on depth} (held-out). Depth-call reduction differs from latency reduction because detection and tracking run on every frame.}
+\label{tab:savings}
+\begin{tabular}{lcccccc}
+\toprule
+ & Calls & \multicolumn{2}{c}{ms/frame} & Lat. & Speed- & vs.\ no\\
+Bench. & avoided (\%) & always & ours & red. (\%) & up & depth\\
+\midrule
+MOT17 & 95.6 & 62.4 & 14.3 & 77.0 & 4.35$\times$ & +2.3 \\
+MOT20 & 93.0 & 74.9 & 19.7 & 73.7 & 3.81$\times$ & +4.2 \\
+DanceTrack & 84.3 & 66.5 & 22.1 & 66.7 & 3.00$\times$ & +8.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Comparison with other schedules}
+Table~\ref{tab:strategies} and Figure~\ref{fig:cost} include the sparse baselines. Fixed-rate and random schedules that use depth on 5--20\% of frames also stay close to no-depth HOTA at similar cost. Pseudo-depth is free but loses accuracy, significantly on MOT17 ($-0.25$ HOTA, 95\% CI $[-0.56,-0.03]$) and most visibly on DanceTrack (36.12 HOTA, 2{,}042 IDSW). In Figure~\ref{fig:cost} the on-demand tracker sits in the accurate-and-fast region next to no depth and the sparse schedules, while always-on depth is far to the right and, on DanceTrack, lower.
+
+\begin{table*}[t]
+\centering\small
+\caption{\textbf{Representative depth schedules on the held-out splits.} Depth = \% of frames using the depth network; ms = mean latency per frame. Fixed-rate rows average all start offsets and random rows average several seeds (IDSW rounded from these means). Sparse schedules, including ours, keep HOTA near no depth; always-on and pseudo-depth lose accuracy on DanceTrack.}
+\label{tab:strategies}
+\begin{tabular}{l cccc cccc cccc}
+\toprule
+ & \multicolumn{4}{c}{MOT17} & \multicolumn{4}{c}{MOT20} & \multicolumn{4}{c}{DanceTrack}\\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}\cmidrule(lr){10-13}
+Strategy & Depth & HOTA & IDSW & ms & Depth & HOTA & IDSW & ms & Depth & HOTA & IDSW & ms\\
+\midrule
+No depth & 0 & 46.61 & 143 & 12.0 & 0 & 26.77 & 616 & 15.5 & 0 & 36.57 & 1984 & 13.8 \\
+Always-on & 100.0 & 46.43 & 136 & 62.4 & 100.0 & 26.70 & 623 & 74.9 & 100.0 & 35.71 & 2027 & 66.5 \\
+Fixed, every 20 & 5.0 & 46.57 & 143 & 14.6 & 5.0 & 26.76 & 617 & 18.4 & 5.0 & 36.43 & 1993 & 16.5 \\
+Fixed, every 10 & 10.0 & 46.54 & 143 & 17.1 & 10.0 & 26.76 & 617 & 21.4 & 10.0 & 36.50 & 1990 & 19.1 \\
+Fixed, every 5 & 20.0 & 46.49 & 142 & 22.1 & 20.0 & 26.75 & 617 & 27.4 & 20.0 & 36.57 & 1998 & 24.4 \\
+Random, $p{=}0.1$ & 9.3 & 46.48 & 142 & 16.8 & 9.5 & 26.77 & 616 & 21.1 & 9.0 & 36.44 & 1992 & 18.6 \\
+Pseudo-depth & 0 & 46.33 & 139 & 12.1 & 0 & 26.71 & 623 & 15.6 & 0 & 36.12 & 2042 & 13.9 \\
+\textbf{On-demand (ours)} & \textbf{4.4} & \textbf{46.64} & \textbf{142} & \textbf{14.3} & \textbf{7.0} & \textbf{26.74} & \textbf{622} & \textbf{19.7} & \textbf{15.7} & \textbf{36.56} & \textbf{1985} & \textbf{22.1} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/acc_vs_cost.png}
+\caption{\textbf{Accuracy vs.\ computational cost} on the held-out splits. Each marker is one strategy (x: mean latency per frame, y: HOTA); every panel spans the same 2.4 HOTA around no depth. The on-demand tracker (garnet star) stays near no depth in the accurate-and-fast top-left region, as do the sparse fixed-rate and random schedules, whereas always-on depth (blue triangle) is 3--4.35$\times$ slower and, on DanceTrack, clearly less accurate.}
+\label{fig:cost}
+\end{figure*}
+
+\subsection{Statistical significance}
+Figure~\ref{fig:forest} reports bootstrap HOTA differences. Against no depth the on-demand tracker gives $-0.04$ $[-0.21,+0.12]$ on MOT17, $-0.02$ $[-0.07,+0.03]$ on MOT20 and $-0.15$ $[-0.69,+0.42]$ on DanceTrack. Against fixed-rate schedules with the same depth rate it gives $-0.02$, $-0.01$ and $-0.14$, again with intervals containing zero. We therefore establish neither an improvement nor a degradation relative to either baseline; this is not a proof of equivalence. In contrast, always-on depth significantly reduced HOTA on DanceTrack ($-0.90$ $[-1.90,-0.01]$).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{figs/forest.png}
+\caption{\textbf{Paired bootstrap HOTA differences} (95\% CI) for the on-demand tracker against no depth (left) and against a fixed-rate schedule with the same depth rate (right), on held-out data. All intervals include zero, so no significant gain or loss is established on any benchmark.}
+\label{fig:forest}
+\end{figure*}
+
+\subsection{Why accuracy did not improve}\label{sec:why}
+To understand this outcome we compared, frame by frame on held-out data, the assignment made with and without depth and checked each against the ground truth (Table~\ref{tab:helped}). Depth changed an assignment in only 0.27--1.27\% of frames, and in those frames it hurt (fewer correct matches) about twice as often as it helped. The ambiguity score does rank the frames where depth helps highly (AUC 0.92--0.99), so the trigger finds the right moments; the weakness is the depth signal itself. When two people overlap, their boxes share pixels and their monocular depth estimates become mixed, exactly where depth is needed. In addition, the dominant error on MOT17 and MOT20 is detection rather than association (DetA 39.1 and 21.2 vs.\ AssA 56.2 and 33.9 without depth), which depth cannot fix. DanceTrack is the exception: association is the weak component (AssA 22.9), which is why depth matters most there.
+
+\begin{table}[t]
+\centering\small
+\caption{\textbf{When depth changes the assignment} (held-out, \% of all frames). AUC: how well the ambiguity score ranks frames where depth helped.}
+\label{tab:helped}
+\begin{tabular}{lcccc}
+\toprule
+Benchmark & Changed & Helped & Hurt & AUC (helped)\\
+\midrule
+MOT17 & 0.53 & 0.08 & 0.23 & 0.995 \\
+MOT20 & 0.27 & 0.04 & 0.09 & 0.993 \\
+DanceTrack & 1.27 & 0.36 & 0.63 & 0.921 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Ablation study}\label{sec:ablation}
+Figure~\ref{fig:ablation} changes one design choice at a time on DanceTrack, where depth matters most, starting from a reference configuration ($\tau=0.85$, $\lambda=0.5$, 30-frame memory; 11.5\% depth). Reducing the depth weight to $\lambda=0.25$ was the only change with a significant gain over no depth ($+0.38$ $[+0.03,+0.80]$), suggesting depth works best as a gentle tie-breaker; stronger weights (1, 2) gave no reliable gain. Forgetting depth after one frame ($-0.52$ $[-0.95,-0.11]$) and falling back to pseudo-depth when depth is off ($-0.95$ $[-2.01,-0.00]$) both significantly hurt relative to no depth. Holding depth on for 10 extra frames raised depth use to 45.8\% with no gain. Always-on depth hurt at $\lambda=0.5$ ($-0.90$) but not at $\lambda=0.25$ ($+0.09$ $[-0.40,+0.56]$), so its loss is largely due to over-weighting depth. Because $\lambda=0.25$ was identified on evaluation data, it is a promising direction rather than our final configuration.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.72\textwidth]{figs/ablation.png}
+\caption{\textbf{Ablation on DanceTrack} (held-out). Each bar is the HOTA change relative to no depth when one setting is changed. Green: 95\% CI entirely above 0; red: entirely below 0; grey: inconclusive. Only a gentler depth weight helps; short memory, pseudo-depth fallback and always-on depth hurt.}
+\label{fig:ablation}
+\end{figure*}
+
+\section{Limitations and Future Work}
+\textbf{Limitations.}
+\begin{itemize}
+\item \emph{No accuracy gain.} No statistically significant HOTA improvement over no depth, and no significant advantage over budget-matched fixed-rate scheduling, was established.
+\item \emph{Ambiguity is not usefulness.} The score says when matching is uncertain, not whether depth will be correct; depth changed an assignment in at most 1.3\% of frames and hurt about twice as often as it helped.
+\item \emph{Depth quality on overlap.} Monocular depth is relative, and when boxes overlap their depth values mix, which is exactly when depth is needed.
+\item \emph{Benchmark-specific thresholds.} The selected thresholds (0.80--0.85) differ by benchmark and may need retuning for new scenes; the tuning curves are flat, so the threshold mainly controls cost.
+\item \emph{Limited system.} The detector was not fine-tuned and no appearance features were used, so absolute scores are below the state of the art; each on-demand setting was run once.
+\item \emph{Latency measurement.} Latency was reconstructed from cached per-frame timings on a server GPU, not measured end-to-end on a robot or edge device.
+\end{itemize}
+
+\textbf{Future work.}
+\begin{itemize}
+\item Predict when depth will \emph{help}, not only when matching is ambiguous, e.g.\ by learning from frames where depth changed the outcome.
+\item Confirm the gentler depth weight ($\lambda=0.25$) on tuning data and measure per-person depth more cleanly, e.g.\ with segmentation masks instead of box regions.
+\item Combine the trigger with appearance (ReID) features, so that the cheapest cue that resolves the ambiguity is chosen.
+\item Measure end-to-end latency and energy on an edge device such as a Jetson board.
+\item Extend the trigger to other costly sensors, such as radar or mmWave, for robots that must save power.
+\end{itemize}
+
+\section{Conclusion}
+We asked when monocular depth is worth computing in multi-object tracking. An ambiguity monitor that reuses ByteTrack's association similarities activated depth on only 4.4--15.7\% of frames and ran 3.0--4.35$\times$ faster than always-on depth, with HOTA comparable to no depth on MOT17, MOT20 and DanceTrack. Always-on depth significantly reduced accuracy on DanceTrack, whereas on-demand depth did not. The results only partly support our hypothesis: sparse depth preserves accuracy at low cost, but simple fixed-rate schedules perform similarly, and depth rarely changes the few ambiguous assignments. More broadly, deciding \emph{when} to compute an expensive perception cue can remove most of its cost without losing accuracy, which matters for robots and edge devices with limited compute.
+
+\section*{Reproducibility and Materials}
+\small
+\raggedright\textbf{Code and documentation:} \url{\repourl} (README with setup and the commands that reproduce every table and figure; \texttt{scripts/chameleon\_run.sh} runs the full pipeline). \textbf{Data:} public benchmarks MOT17 and MOT20 (\url{https://motchallenge.net}) and DanceTrack (\url{https://dancetrack.github.io}), downloaded by the run script. \textbf{Models:} \texttt{yolov8s.pt} (Ultralytics) and \texttt{depth-anything/Depth-Anything-V2-Small-hf} (Hugging Face), downloaded automatically. \textbf{Experimental data and logs:} per-run metrics, timings, summaries, significance tests and selected thresholds in \href{\resultsurl}{\texttt{results\_small\_v3.zip}}. \textbf{Slides:} \href{\slidesurl}{PDF in the repository}. \textbf{Video:} \url{\videourl}.
+
+\normalsize
+\begin{thebibliography}{99}\small
+\bibitem{bewley2016sort} A.~Bewley, Z.~Ge, L.~Ott, F.~Ramos, and B.~Upcroft, ``Simple online and realtime tracking,'' in \emph{Proc.\ ICIP}, 2016.
+\bibitem{wojke2017deepsort} N.~Wojke, A.~Bewley, and D.~Paulus, ``Simple online and realtime tracking with a deep association metric,'' in \emph{Proc.\ ICIP}, 2017.
+\bibitem{zhang2022bytetrack} Y.~Zhang \emph{et al.}, ``ByteTrack: Multi-object tracking by associating every detection box,'' in \emph{Proc.\ ECCV}, 2022.
+\bibitem{aharon2022botsort} N.~Aharon, R.~Orfaig, and B.-Z.~Bobrovsky, ``BoT-SORT: Robust associations multi-pedestrian tracking,'' arXiv:2206.14651, 2022.
+\bibitem{liu2023sparsetrack} Z.~Liu \emph{et al.}, ``SparseTrack: Multi-object tracking by performing scene decomposition based on pseudo-depth,'' arXiv:2306.05238, 2023.
+\bibitem{pdsort2025} ``PD-SORT: Occlusion-robust multi-object tracking using pseudo-depth cues,'' arXiv:2501.11288, 2025.
+\bibitem{wu2024depthmot} J.~Wu and Y.~Liu, ``DepthMOT: Depth cues lead to a strong multi-object tracker,'' arXiv:2404.05518, 2024.
+\bibitem{grasptrack2025} ``GRASPTrack: Geometry-reasoned association via segmentation and projection for multi-object tracking,'' arXiv:2508.08117, 2025.
+\bibitem{deptrmot2025} ``DepTR-MOT: Unveiling the potential of depth-informed trajectory refinement for multi-object tracking,'' arXiv:2509.17323, 2025.
+\bibitem{whenreid2024} ``When to extract ReID features: A selective approach for improved multiple object tracking,'' arXiv:2409.06617, 2024.
+\bibitem{yang2024dav2} L.~Yang \emph{et al.}, ``Depth Anything V2,'' in \emph{Proc.\ NeurIPS}, 2024.
+\bibitem{jocher2023yolov8} G.~Jocher, A.~Chaurasia, and J.~Qiu, ``Ultralytics YOLOv8,'' \url{https://github.com/ultralytics/ultralytics}, 2023.
+\bibitem{milan2016mot16} A.~Milan, L.~Leal-Taix\'e, I.~Reid, S.~Roth, and K.~Schindler, ``MOT16: A benchmark for multi-object tracking,'' arXiv:1603.00831, 2016.
+\bibitem{dendorfer2020mot20} P.~Dendorfer \emph{et al.}, ``MOT20: A benchmark for multi object tracking in crowded scenes,'' arXiv:2003.09003, 2020.
+\bibitem{sun2022dancetrack} P.~Sun \emph{et al.}, ``DanceTrack: Multi-object tracking in uniform appearance and diverse motion,'' in \emph{Proc.\ CVPR}, 2022.
+\bibitem{luiten2021hota} J.~Luiten \emph{et al.}, ``HOTA: A higher order metric for evaluating multi-object tracking,'' \emph{IJCV}, 2021.
+\bibitem{ristani2016idf1} E.~Ristani, F.~Solera, R.~Zou, R.~Cucchiara, and C.~Tomasi, ``Performance measures and a data set for multi-target, multi-camera tracking,'' in \emph{ECCV Workshops}, 2016.
+\bibitem{bernardin2008clear} K.~Bernardin and R.~Stiefelhagen, ``Evaluating multiple object tracking performance: The CLEAR MOT metrics,'' \emph{EURASIP J.\ Image and Video Processing}, 2008.
+\bibitem{luiten2020trackeval} J.~Luiten and A.~Hoffhues, ``TrackEval,'' \url{https://github.com/JonathonLuiten/TrackEval}, 2020.
+\bibitem{kalman1960} R.~E.~Kalman, ``A new approach to linear filtering and prediction problems,'' \emph{J.\ Basic Engineering}, 1960.
+\bibitem{kuhn1955} H.~W.~Kuhn, ``The Hungarian method for the assignment problem,'' \emph{Naval Research Logistics Quarterly}, 1955.
+\bibitem{efron1993bootstrap} B.~Efron and R.~J.~Tibshirani, \emph{An Introduction to the Bootstrap}. Chapman \& Hall, 1993.
+\bibitem{keahey2020chameleon} K.~Keahey \emph{et al.}, ``Lessons learned from the Chameleon testbed,'' in \emph{Proc.\ USENIX ATC}, 2020.
+\end{thebibliography}
+\end{document}

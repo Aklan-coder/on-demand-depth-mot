@@ -10,6 +10,7 @@ tracker update), so on-demand policies pay for their own decision logic.
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 import time
 from pathlib import Path
@@ -47,19 +48,34 @@ def match_dets_to_gt(boxes: np.ndarray, gt: np.ndarray | None, iou_thr: float = 
     return ids
 
 
+def policy_tracker_config(tcfg: TrackerConfig, policy: PolicyConfig) -> TrackerConfig:
+    """The global tracker config with this policy's ablation overrides applied."""
+    if not policy.tracker:
+        return tcfg
+    unknown = set(policy.tracker) - {f.name for f in dataclasses.fields(TrackerConfig)}
+    if unknown:
+        raise ValueError(f"Policy '{policy.name}': unknown tracker keys {sorted(unknown)}")
+    return dataclasses.replace(tcfg, **policy.tracker)
+
+
 def run_sequence(seq: SeqInfo, cache: SequenceCache, policy: PolicyConfig,
-                 tcfg: TrackerConfig, split: str, out_txt: Path | None,
+                 tcfg: TrackerConfig, frames: str, out_txt: Path | None,
                  frame_log: list | None = None):
+    """frames: frame mode of the split (first_half / second_half / full)."""
     if policy.uses_real_depth and not cache.has_depth:
         raise FileNotFoundError(
             f"Policy '{policy.name}' needs depth but there is no depth cache for {seq.name}. "
             "Run `python -m odmot cache-depth` first.")
+    tcfg = policy_tracker_config(tcfg, policy)
     tracker = ByteTracker(tcfg, frame_rate=seq.fps)
     ctrl = DepthController(policy)
-    fr = frame_range(seq.length, split)
+    fr = frame_range(seq.length, frames)
     lat, used, trk_t = [], [], []
     rows = []
-    gtf = gt_by_frame(seq) if (frame_log is not None and seq.gt_path.exists()) else None
+    want_gt = frame_log is not None or policy.needs_gt
+    if policy.needs_gt and not seq.gt_path.exists():
+        raise FileNotFoundError(f"Policy '{policy.name}' needs ground truth for {seq.name}")
+    gtf = gt_by_frame(seq) if (want_gt and seq.gt_path.exists()) else None
     for local, f in enumerate(fr, start=1):
         boxes, scores, near = cache.frame(f)
         lookup = {"t": 0.0}
@@ -120,18 +136,23 @@ def summarize_cost(per_seq: dict[str, dict]) -> dict:
 
 
 def run_policy(seqs: list[SeqInfo], caches: dict[str, SequenceCache], policy: PolicyConfig,
-               tcfg: TrackerConfig, split: str, run_dir: Path,
+               tcfg: TrackerConfig, frames: str, run_dir: Path,
                log_frames: bool = False, memory: dict | None = None) -> dict:
     """Writes run_dir/<policy>/data/<seq>.txt (TrackEval format) and cost.json."""
     pdir = Path(run_dir) / policy.name
     per_seq, frame_log = {}, ([] if log_frames else None)
     for seq in seqs:
-        per_seq[seq.name] = run_sequence(seq, caches[seq.name], policy, tcfg, split,
+        per_seq[seq.name] = run_sequence(seq, caches[seq.name], policy, tcfg, frames,
                                          pdir / "data" / f"{seq.name}.txt", frame_log)
     cost = summarize_cost(per_seq)
     cost["policy"] = policy.name
+    cost["group"] = policy.group
     cost["type"] = policy.type
     cost["every"] = policy.every if policy.type == "fixed" else None
+    cost["offset"] = policy.offset if policy.type == "fixed" else None
+    cost["rate"] = policy.rate if policy.type == "random" else None
+    cost["seed"] = policy.seed if policy.type == "random" else None
+    cost["tracker_overrides"] = json.dumps(policy.tracker, sort_keys=True) if policy.tracker else ""
     cost["score"] = policy.score if policy.type == "ondemand" else None
     cost["threshold"] = policy.threshold if policy.type == "ondemand" else None
     cost["hold"] = policy.hold if policy.type == "ondemand" else None

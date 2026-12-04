@@ -1,0 +1,56 @@
+# Ablation study of the on-demand design: a POLICY FILE, usable with any dataset config.
+# Each block changes ONE component and keeps the rest at the main setting.
+#
+#   python -m odmot sweep --split val_half --tag ablation --policies configs/ablations.yaml
+#   python -m odmot --config configs/dancetrack.yaml sweep --split val --tag ablation \
+#          --policies configs/ablations.yaml
+#
+# IMPORTANT: replace 0.7 below with the threshold that `odmot select` chose on the TUNING
+# split for that dataset (selected_thresholds.json), not with the best report-split value.
+
+policies:
+  # references (needed for the budget-matched comparison and the plots)
+  - {name: no_depth, type: never}
+  - {name: pseudo_depth, type: pseudo}
+  - {name: always_depth, type: always}
+  - {name: fixed, type: fixed, every: [2, 5, 10, 20, 50], offset: all, max_offsets: 5}
+  - {name: random, type: random, rate: [0.1], seed: [0, 1, 2, 3, 4]}
+
+  # main setting (THR = 0.7 here)
+  - {name: od_main, type: ondemand, score: margin, threshold: 0.7}
+
+  # A. how much is the TIMING worth? perfect timing with the same depth and matching rule
+  - {name: oracle, type: oracle}
+
+  # B. depth weight in the association cost (w=0 must equal no_depth: sanity check)
+  - {name: abl_weight, type: ondemand, score: margin, threshold: 0.7,
+     tracker: {depth_weight: [0.0, 0.25, 0.5, 1.0, 2.0, 4.0]}}
+  - {name: abl_weight_always, type: always, tracker: {depth_weight: [0.25, 1.0, 2.0, 4.0]}}
+
+  # C. track depth memory: how long a depth reading stays valid, and its smoothing
+  - {name: abl_stale, type: ondemand, score: margin, threshold: 0.7,
+     tracker: {depth_stale: [1, 5, 10, 30, 60]}}
+  - {name: abl_momentum, type: ondemand, score: margin, threshold: 0.7,
+     tracker: {depth_momentum: [0.0, 0.5, 0.8]}}
+
+  # D. keep depth on for a few frames after a trigger (get depth before people cross)
+  - {name: abl_hold, type: ondemand, score: margin, threshold: 0.7, hold: [0, 1, 3, 5, 10]}
+
+  # E. where depth enters: also in the low-score (second) association, or not
+  - {name: abl_second, type: ondemand, score: margin, threshold: 0.7,
+     tracker: {depth_in_second: [true, false]}}
+
+  # F. depth representation: per-box value vs. only the depth ORDER within the frame
+  #    (tests the "Depth Anything scale drifts between frames" explanation)
+  - {name: abl_rank, type: ondemand, score: margin, threshold: 0.7,
+     tracker: {depth_transform: [none, rank]}}
+  - {name: abl_rank_always, type: always, tracker: {depth_transform: [rank]}}
+
+  # G. free pseudo-depth on the frames without real depth
+  - {name: abl_fallback, type: ondemand, score: margin, threshold: 0.7, fallback: pseudo}
+
+  # H. trigger signal at a similar budget (full curves are in the main sweep)
+  - {name: abl_score_crowd, type: ondemand, score: crowd, threshold: [0.3, 0.4, 0.5]}
+  - {name: abl_score_hybrid, type: ondemand, score: hybrid, threshold: [0.7, 0.8]}
+
+# I. depth model / input size: run the main sweep with configs/ablation_depth_model.yaml

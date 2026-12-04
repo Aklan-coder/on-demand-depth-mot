@@ -1,0 +1,12 @@
+# Ablation I: depth model quality vs. cost. Needs its own depth cache:
+#   python -m odmot --config configs/ablation_depth_model.yaml cache-depth
+#   python -m odmot --config configs/ablation_depth_model.yaml sweep --split val_half
+# Duplicate this file with input_size: 392 to test a faster, blurrier Small model.
+base: default.yaml
+
+depth:
+  model: depth-anything/Depth-Anything-V2-Base-hf
+  input_size: 518
+
+paths:
+  results_dir: results/depth_base

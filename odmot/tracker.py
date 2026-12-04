@@ -45,13 +45,8 @@ class TrackerConfig:
     depth_momentum: float = 0.5     # EMA weight of the old track depth
     depth_stale: int = 30           # frames after which a track's depth reading is ignored
     depth_in_second: bool = True    # also use depth in the low-score association
-    # how depth enters association:
-    #   "cost" (original, reference): depth term added to the cost, unmatched cost raised
-    #   "swap" (experimental): plain ByteTrack matching first; depth may only swap the
-    #          detections of two already-matched tracks, when both swapped pairs pass the
-    #          gate and the depth-augmented cost of the swap is lower. Match count, the set
-    #          of matched tracks/detections and all gates are unchanged by construction.
-    depth_mode: str = "cost"
+    depth_transform: str = "none"   # "none" | "rank": keep only the depth ORDER of the
+    #                                 frame's detections (ablation: is ordinal depth enough?)
     min_box_area: float = 100.0     # output filter (ByteTrack MOT17)
     max_aspect: float = 1.6         # output filter: drop boxes with w/h > this
 
@@ -226,57 +221,23 @@ class ByteTracker:
         cost[invalid] = BIG
         return cost
 
-    def _associate(self, dist, tracks, det_near, src, thresh):
-        """One association step. Returns (matches, unmatched_tracks, unmatched_dets)."""
-        if self.cfg.depth_mode == "cost":
-            return assign(self._cost(dist, tracks, det_near, src, thresh),
-                          self._unmatched_cost(thresh, src))
-        if self.cfg.depth_mode != "swap":
-            raise ValueError(f"Unknown depth_mode '{self.cfg.depth_mode}' (cost | swap)")
-        base = self._cost(dist, tracks, det_near, None, thresh)
-        matches, ut, ud = assign(base, self._unmatched_cost(thresh, None))   # = ByteTrack
-        if src is not None and self.cfg.depth_weight > 0:
-            matches = self._depth_swap(matches, dist, tracks, det_near, src, thresh)
-        return matches, ut, ud
+    def _oracle_gain(self, sim1, pool, det_near, det_gt) -> int:
+        if det_gt is None or not np.any(det_gt >= 0):
+            return 0
+        t = self.cfg.match_thresh
+        with_d = assign(self._cost(1.0 - sim1, pool, det_near, "real", t),
+                        self._unmatched_cost(t, "real"))[0]
+        without = assign(self._cost(1.0 - sim1, pool, det_near, None, t),
+                         self._unmatched_cost(t, None))[0]
+        if set(with_d) == set(without):
+            return 0
 
-    def _depth_swap(self, matches, dist, tracks, det_near, src, thresh):
-        """Depth as a pure tie-breaker between two ByteTrack matches (i->j, k->l).
-
-        Swap to (i->l, k->j) only if (a) both new pairs pass the same gate, (b) all four
-        depth readings exist, and (c) the swap lowers (1 - sim) + w * |depth gap| summed
-        over the two pairs. Swaps are applied greedily by gain, each match at most once.
-        Only detections are exchanged between matched tracks, so the number of matches
-        and the sets of matched tracks and detections never change."""
-        if len(matches) < 2:
-            return matches
-        w = self.cfg.depth_weight
-        tn = np.array([t.track_depth(src, self.frame_id) for t in tracks])
-        dn = np.asarray(det_near, np.float64)
-        m = list(matches)
-        cands = []
-        for a in range(len(m)):
-            i, j = m[a]
-            for b in range(a + 1, len(m)):
-                k, l = m[b]
-                if dist[i, l] > thresh or dist[k, j] > thresh:
-                    continue
-                v = (tn[i], tn[k], dn[j], dn[l])
-                if not all(np.isfinite(v)):
-                    continue
-                d_sim = dist[i, l] + dist[k, j] - dist[i, j] - dist[k, l]
-                d_dep = w * (abs(tn[i] - dn[l]) + abs(tn[k] - dn[j])
-                             - abs(tn[i] - dn[j]) - abs(tn[k] - dn[l]))
-                gain = -(d_sim + d_dep)
-                if gain > 1e-9:
-                    cands.append((gain, a, b))
-        used = set()
-        for gain, a, b in sorted(cands, reverse=True):
-            if a in used or b in used:
-                continue
-            (i, j), (k, l) = m[a], m[b]
-            m[a], m[b] = (i, l), (k, j)
-            used.update((a, b))
-        return m
+        def score(ms):
+            ok = sum(1 for i, j in ms if det_gt[j] >= 0 and pool[i].gt_id == det_gt[j])
+            bad = sum(1 for i, j in ms if det_gt[j] >= 0 and pool[i].gt_id >= 0
+                      and pool[i].gt_id != det_gt[j])
+            return ok - bad
+        return score(with_d) - score(without)
 
     def _unmatched_cost(self, thresh, src):
         # every gated-valid pair must stay preferable to leaving both sides unmatched,
@@ -296,6 +257,8 @@ class ByteTracker:
         Returns (tracks, decision): tracks = list of (track_id, tlwh, score).
         """
         cfg = self.cfg
+        if cfg.depth_transform not in ("none", "rank"):
+            raise ValueError(f"depth_transform must be 'none' or 'rank', got {cfg.depth_transform}")
         self.frame_id += 1
         boxes = np.asarray(boxes, np.float64).reshape(-1, 4)
         scores = np.asarray(scores, np.float64).reshape(-1)
@@ -314,15 +277,29 @@ class ByteTracker:
         gate1 = 1.0 - cfg.match_thresh
         decision = controller.decide(sim1, boxes[hi], gate1)
         real_all = None
-        if decision.real:
+        if decision.real or decision.oracle:
             if depth_fn is None:
                 raise RuntimeError("Policy requested depth but no depth_fn was given")
             real_all = np.asarray(depth_fn(), np.float64).reshape(-1)
-        src = "real" if decision.real else ("pseudo" if decision.pseudo else None)
+            if cfg.depth_transform == "rank":
+                real_all = _rank01(real_all)
+        gts = np.full(len(boxes), -1) if det_gt is None else np.asarray(det_gt)
+        if decision.oracle:
+            # Oracle (optimistic upper bound, analysis only): solve the first association
+            # with and without depth on the same state and use depth in matching only if
+            # it gives more correct (minus wrong) identity matches. Tracks still OBSERVE
+            # depth on every frame (their depth memory stays fresh for free) - otherwise
+            # depth could never be useful the first time it is needed. So the oracle is
+            # charged depth only where it is used, but its memory is as good as always-
+            # depth: it bounds what perfect timing could achieve, it is not a real policy.
+            gain = self._oracle_gain(sim1, pool, real_all[hi], gts[hi])
+            decision.real = gain > 0
+            decision.score = float(gain)
+            src = "real" if decision.real else None
+        if not decision.oracle:
+            src = "real" if decision.real else ("pseudo" if decision.pseudo else None)
         near_all = real_all if src == "real" else (pseudo_all if src == "pseudo" else
                                                    np.full(len(boxes), np.nan))
-
-        gts = np.full(len(boxes), -1) if det_gt is None else np.asarray(det_gt)
 
         def mk(idx):
             r = real_all[idx] if real_all is not None else np.full(len(idx), np.nan)
@@ -330,8 +307,9 @@ class ByteTracker:
                     for n, k in enumerate(idx)]
 
         dets_hi = mk(hi)
-        matches, u_track, u_det = self._associate(1.0 - sim1, pool, near_all[hi], src,
-                                                  cfg.match_thresh)
+        cost1 = self._cost(1.0 - sim1, pool, near_all[hi], src, cfg.match_thresh)
+        u1 = self._unmatched_cost(cfg.match_thresh, src)
+        matches, u_track, u_det = assign(cost1, u1)
 
         if log is not None:
             from .ambiguity import all_scores
@@ -370,8 +348,8 @@ class ByteTracker:
         r_tracked = [pool[i] for i in u_track if pool[i].state == TrackState.Tracked]
         iou2 = pairwise_iou(_boxes(r_tracked), boxes[lo])
         src2 = src if cfg.depth_in_second else None
-        matches2, u_track2, _ = self._associate(1.0 - iou2, r_tracked, near_all[lo], src2,
-                                                cfg.second_match_thresh)
+        cost2 = self._cost(1.0 - iou2, r_tracked, near_all[lo], src2, cfg.second_match_thresh)
+        matches2, u_track2, _ = assign(cost2, self._unmatched_cost(cfg.second_match_thresh, src2))
         for i, j in matches2:
             t = r_tracked[i]
             if t.state == TrackState.Tracked:
@@ -391,8 +369,10 @@ class ByteTracker:
         rem_idx = hi[u_det] if len(u_det) else np.zeros(0, int)
         iou3 = pairwise_iou(_boxes(unconfirmed), boxes[rem_idx])
         sim3 = iou3 * scores[rem_idx][None, :] if cfg.fuse_score else iou3
-        matches3, u_unconf, u_det3 = self._associate(
-            1.0 - sim3, unconfirmed, near_all[rem_idx], src, cfg.unconfirmed_match_thresh)
+        cost3 = self._cost(1.0 - sim3, unconfirmed, near_all[rem_idx], src,
+                           cfg.unconfirmed_match_thresh)
+        matches3, u_unconf, u_det3 = assign(
+            cost3, self._unmatched_cost(cfg.unconfirmed_match_thresh, src))
         for i, j in matches3:
             unconfirmed[i].update(rem[j], self.frame_id)
             activated.append(unconfirmed[i])
@@ -425,6 +405,19 @@ class ByteTracker:
 
         out = [(t.track_id, t.tlwh, t.score) for t in self.tracked if t.is_activated]
         return out, decision
+
+
+def _rank01(v: np.ndarray) -> np.ndarray:
+    """Replace values by their rank in [0, 1] (NaNs stay NaN). 1 = nearest."""
+    out = np.full(len(v), np.nan)
+    ok = np.isfinite(v)
+    n = int(ok.sum())
+    if n == 1:
+        out[ok] = 0.5
+    elif n > 1:
+        r = np.argsort(np.argsort(v[ok], kind="stable"), kind="stable")
+        out[ok] = r / (n - 1)
+    return out
 
 
 def _xyxy_to_tlwh(b):

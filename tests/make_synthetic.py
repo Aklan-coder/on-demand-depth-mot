@@ -79,19 +79,20 @@ def simulate(seed: int, n_frames: int, n_people: int):
 
 
 def write_sequence(root: Path, cache: Path, name: str, seed: int, n_frames: int, n_people: int,
-                   det_name: str, depth_name: str):
+                   det_name: str, depth_name: str, subset: str = "train", folder: str = None,
+                   digits: int = 6):
     import cv2
     gt, dets = simulate(seed, n_frames, n_people)
-    seq_dir = root / "train" / f"{name}-FRCNN"
+    seq_dir = root / subset / (folder or name)
     (seq_dir / "gt").mkdir(parents=True, exist_ok=True)
     (seq_dir / "img1").mkdir(exist_ok=True)
     blank = np.full((36, 64, 3), 128, np.uint8)        # tiny placeholder images
     for f in range(1, n_frames + 1):
-        cv2.imwrite(str(seq_dir / "img1" / f"{f:06d}.jpg"), blank)
+        cv2.imwrite(str(seq_dir / "img1" / f"{f:0{digits}d}.jpg"), blank)
     np.savetxt(seq_dir / "gt" / "gt.txt", gt,
                fmt=["%d", "%d", "%.2f", "%.2f", "%.2f", "%.2f", "%d", "%d", "%.4f"], delimiter=",")
     (seq_dir / "seqinfo.ini").write_text(
-        f"[Sequence]\nname={name}-FRCNN\nimDir=img1\nframeRate=30\nseqLength={n_frames}\n"
+        f"[Sequence]\nname={folder or name}\nimDir=img1\nframeRate=30\nseqLength={n_frames}\n"
         f"imWidth={W}\nimHeight={H}\nimExt=.jpg\n")
     rng = np.random.default_rng(seed + 1000)
     dp = det_cache_path(cache, det_name, name)
@@ -111,19 +112,34 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--frames", type=int, default=600)
+    ap.add_argument("--layout", choices=["mot17", "dancetrack"], default="mot17",
+                    help="dancetrack: train/ + val/ subsets and 8-digit image names")
     a = ap.parse_args()
     out = Path(a.out)
-    seqs = {"MOT17-02": (1, 14), "MOT17-04": (2, 20), "MOT17-09": (3, 10)}
-    for name, (seed, n) in seqs.items():
-        g, d = write_sequence(out / "MOT17", out / "cache", name, seed, a.frames, n,
-                              "yolov8s_1088", "Depth-Anything-V2-Small-hf_518")
-        print(f"{name}: {g} GT boxes, {d} detections")
-    cfg = (Path(__file__).resolve().parents[1] / "configs" / "default.yaml").read_text()
-    cfg = cfg.replace("mot17_root: data/MOT17", f"mot17_root: {out / 'MOT17'}")
-    cfg = cfg.replace("cache_dir: cache ", f"cache_dir: {out / 'cache'} ")
-    cfg = cfg.replace("results_dir: results ", f"results_dir: {out / 'results'} ")
-    cfg = cfg.replace("sequences: [MOT17-02, MOT17-04, MOT17-05, MOT17-09, MOT17-10, MOT17-11, MOT17-13]",
-                      f"sequences: [{', '.join(seqs)}]")
+    names = ("yolov8s_1088", "Depth-Anything-V2-Small-hf_518")
+    repo = Path(__file__).resolve().parents[1]
+    if a.layout == "mot17":
+        seqs = {"MOT17-02": (1, 14), "MOT17-04": (2, 20), "MOT17-09": (3, 10)}
+        for name, (seed, n) in seqs.items():
+            g, d = write_sequence(out / "MOT17", out / "cache", name, seed, a.frames, n, *names,
+                                  folder=f"{name}-FRCNN")
+            print(f"{name}: {g} GT boxes, {d} detections")
+        cfg = (f"base: {repo / 'configs' / 'default.yaml'}\n"
+               f"dataset: {{name: MOT17, root: {out / 'MOT17'}, benchmark: MOT17}}\n"
+               f"paths: {{cache_dir: {out / 'cache'}, results_dir: {out / 'results'}}}\n"
+               f"sequences: [{', '.join(seqs)}]\n")
+    else:
+        sub = {"train": {"dancetrack0001": (11, 8), "dancetrack0002": (12, 10)},
+               "val": {"dancetrack0004": (13, 9), "dancetrack0005": (14, 12),
+                       "dancetrack0007": (15, 8)}}
+        for subset, seqs in sub.items():
+            for name, (seed, n) in seqs.items():
+                g, d = write_sequence(out / "DanceTrack", out / "cache", name, seed, a.frames,
+                                      n, *names, subset=subset, digits=8)
+                print(f"{subset}/{name}: {g} GT boxes, {d} detections")
+        cfg = (f"base: {repo / 'configs' / 'dancetrack.yaml'}\n"
+               f"dataset: {{root: {out / 'DanceTrack'}}}\n"
+               f"paths: {{cache_dir: {out / 'cache'}, results_dir: {out / 'results'}}}\n")
     (out / "synthetic.yaml").write_text(cfg)
     print(f"Config: {out / 'synthetic.yaml'}")
 

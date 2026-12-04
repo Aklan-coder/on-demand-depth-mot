@@ -183,66 +183,96 @@ def test_cache_roundtrip_and_live():
         assert st["used"].all() and (d / "demo.mp4").exists()
 
 
+def test_new_policies_and_expansion():
+    ps = expand_policies([
+        {"name": "fixed", "type": "fixed", "every": [4], "offset": "all"},
+        {"name": "rnd", "type": "random", "rate": 0.25, "seed": [0, 1]},
+        {"name": "od", "type": "ondemand", "threshold": 0.7,
+         "tracker": {"depth_weight": [0, 2]}},
+    ])
+    names = [p.name for p in ps]
+    assert names == ["fixed_N4_off0", "fixed_N4_off1", "fixed_N4_off2", "fixed_N4_off3",
+                     "rnd_s0", "rnd_s1", "od_w0", "od_w2"], names
+    assert {p.group for p in ps[:4]} == {"fixed_N4"}
+    assert ps[-1].tracker == {"depth_weight": 2}
+    # offsets: each fixed schedule fires on a different phase, all at rate 1/4
+    for off, p in enumerate(ps[:4]):
+        c = DepthController(p)
+        fired = [c.decide(np.zeros((0, 0)), np.zeros((0, 4)), 0.2).real for _ in range(8)]
+        assert fired == [t % 4 == off for t in range(8)]
+    # random: reproducible per seed, roughly the requested rate
+    c = DepthController(PolicyConfig(name="r", type="random", rate=0.25, seed=3))
+    a = [c.decide(np.zeros((0, 0)), np.zeros((0, 4)), 0.2).real for _ in range(4000)]
+    c.reset()
+    b = [c.decide(np.zeros((0, 0)), np.zeros((0, 4)), 0.2).real for _ in range(4000)]
+    assert a == b and 0.22 < np.mean(a) < 0.28
+
+
+def test_weight_zero_equals_no_depth_and_oracle_bounds():
+    """depth_weight=0 must reproduce plain ByteTrack; the oracle may only use depth where
+    it fixes a match, so it is never charged more depth than always-depth."""
+    import dataclasses
+    from make_synthetic import simulate
+    gt, dets = simulate(5, 200, 10)
+    tc = TrackerConfig()
+
+    def run(policy, tcfg, use_gt=False):
+        tr, ctrl, out, used = ByteTracker(tcfg), DepthController(policy), [], 0
+        for f in range(1, 201):
+            d = dets[dets[:, 0] == f]
+            g = gt[gt[:, 0] == f]
+            det_gt = None
+            if use_gt:
+                gb = np.c_[g[:, 1], g[:, 2], g[:, 3], g[:, 2] + g[:, 4], g[:, 3] + g[:, 5]]
+                from odmot.runner import match_dets_to_gt
+                det_gt = match_dets_to_gt(d[:, 1:5], gb)
+            tracks, dec = tr.update(d[:, 1:5], d[:, 5], 720, ctrl, lambda d=d: d[:, 6],
+                                    det_gt=det_gt)
+            used += dec.real
+            out.append(sorted((t, *np.round(b, 3)) for t, b, _ in tracks))
+        return out, used
+    base, _ = run(PolicyConfig(name="n", type="never"), tc)
+    w0, used = run(PolicyConfig(name="a", type="always"), dataclasses.replace(tc, depth_weight=0))
+    assert base == w0 and used == 200
+    _, used_oracle = run(PolicyConfig(name="o", type="oracle"), tc, use_gt=True)
+    assert 0 <= used_oracle < 200
+
+
+def test_rank_transform_and_stats():
+    from odmot.analysis import average_precision
+    from odmot.report import bootstrap_ci
+    from odmot.tracker import _rank01
+    r = _rank01(np.array([0.2, np.nan, 0.9, 0.5]))
+    assert np.isnan(r[1]) and list(r[[0, 3, 2]]) == [0.0, 0.5, 1.0]
+    assert abs(average_precision(np.array([.9, .8, .7, .1]), np.array([1, 0, 1, 0]))
+               - (1 + 2 / 3) / 2) < 1e-9
+    est, lo, hi = bootstrap_ci(np.array([1.0, 1.0, 1.0]))
+    assert est == lo == hi == 1.0
+    est, lo, hi = bootstrap_ci(np.array([-1.0, 1.0, -1.0, 1.0]))
+    assert lo < 0 < hi
+
+
+def test_config_inheritance_replaces_splits():
+    import yaml
+    from odmot.cli import load_config, split_seq_names
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        (d / "a.yaml").write_text(yaml.safe_dump({
+            "tracker": {"depth_weight": 0.5, "match_thresh": 0.8},
+            "splits": {"train_half": {"frames": "first_half"}}, "sequences": ["X"],
+            "policies": [{"name": "n", "type": "never"}]}))
+        (d / "b.yaml").write_text(yaml.safe_dump({
+            "base": "a.yaml", "tracker": {"match_thresh": 0.7},
+            "splits": {"val": {"subset": "val", "sequences": ["Y"]}}}))
+        cfg = load_config(str(d / "b.yaml"))
+        assert cfg["tracker"] == {"depth_weight": 0.5, "match_thresh": 0.7}
+        assert list(cfg["splits"]) == ["val"]
+        assert split_seq_names(cfg, "val") == ["Y"]
+
+
 if __name__ == "__main__":
     fns = [v for k, v in dict(globals()).items() if k.startswith("test_")]
     for fn in fns:
         fn()
         print("ok", fn.__name__)
     print(f"{len(fns)} tests passed")
-
-
-def test_depth_swap_invariants():
-    """Swap mode: same match count, same matched sets, gates respected, swap only when
-    depth clearly prefers it; unmatched tracks never get a detection."""
-    import numpy as np
-    from odmot.tracker import ByteTracker, TrackerConfig, STrack
-    rng = np.random.default_rng(0)
-    tr = ByteTracker(TrackerConfig(depth_mode="swap", depth_weight=2.0))
-    tr.frame_id = 5
-    for trial in range(300):
-        n, m = rng.integers(2, 7), rng.integers(2, 7)
-        tracks = []
-        for _ in range(n):
-            t = STrack(np.array([0, 0, 10, 20.]), 0.9)
-            if rng.random() < 0.8:
-                t.depth["real"], t.depth_frame["real"] = rng.random(), 5
-            tracks.append(t)
-        dist = rng.random((n, m))
-        dn = rng.random(m)
-        base = tr._cost(dist, tracks, dn, None, 0.8)
-        from odmot.tracker import assign
-        m0, ut0, ud0 = assign(base, tr._unmatched_cost(0.8, None))
-        m1, ut1, ud1 = tr._associate(dist, tracks, dn, "real", 0.8)
-        assert len(m1) == len(m0)
-        assert {i for i, _ in m1} == {i for i, _ in m0}
-        assert {j for _, j in m1} == {j for _, j in m0}
-        assert ut1 == ut0 and ud1 == ud0
-        assert all(dist[i, j] <= 0.8 for i, j in m1)
-
-
-def test_depth_swap_fixes_crossing():
-    """The two-people-crossing example: ByteTrack swaps IDs, depth swaps them back."""
-    import numpy as np
-    from odmot.tracker import ByteTracker, TrackerConfig, STrack
-    tr = ByteTracker(TrackerConfig(depth_mode="swap", depth_weight=2.0))
-    tr.frame_id = 3
-    tracks = [STrack(np.array([0, 0, 10, 20.]), 0.9) for _ in range(2)]
-    for t, d in zip(tracks, (0.80, 0.40)):
-        t.depth["real"], t.depth_frame["real"] = d, 3
-    sim = np.array([[.50, .60], [.58, .45]])
-    m_no, _, _ = tr._associate(1 - sim, tracks, np.array([.78, .42]), None, 0.8)
-    m_d, _, _ = tr._associate(1 - sim, tracks, np.array([.78, .42]), "real", 0.8)
-    assert sorted(m_no) == [(0, 1), (1, 0)]
-    assert sorted(m_d) == [(0, 0), (1, 1)]
-
-
-def test_fixed_offsets():
-    import numpy as np
-    from odmot.policies import expand_policies, DepthController
-    ps = expand_policies([{"name": "fixed_N10", "type": "fixed", "every": 10, "offset": [0, 3]}])
-    assert [p.name for p in ps] == ["fixed_N10_off0", "fixed_N10_off3"]
-    on = []
-    for p in ps:
-        c = DepthController(p)
-        on.append([t for t in range(20) if c.decide(np.zeros((0, 0)), np.zeros((0, 4)), 0.2).real])
-    assert on[0] == [0, 10] and on[1] == [7, 17]

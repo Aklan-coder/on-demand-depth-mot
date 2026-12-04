@@ -1,14 +1,35 @@
-# On-demand depth for MOT - default experiment configuration.
+# On-demand depth for MOT - default experiment configuration (MOT17).
 # Paths are relative to the folder you run `python -m odmot` from (the repo root).
+# configs/mot20.yaml and configs/dancetrack.yaml inherit from this file (`base:`).
+
+dataset:
+  name: MOT17
+  root: data/MOT17              # must contain train/MOT17-02-FRCNN/... (official MOT17.zip)
+  benchmark: MOT17              # TrackEval setting
 
 paths:
-  mot17_root: data/MOT17        # must contain train/MOT17-02-FRCNN/... (official MOT17.zip)
   cache_dir: cache              # detection + depth caches (a few hundred MB)
   results_dir: results          # tracker outputs, TrackEval results, summary.csv, plots
   trackeval: null               # path to a cloned TrackEval folder if not pip-installed
 
 # The 7 MOT17 training sequences (the only ones with public ground truth).
 sequences: [MOT17-02, MOT17-04, MOT17-05, MOT17-09, MOT17-10, MOT17-11, MOT17-13]
+
+# Standard MOT17 ablation protocol: tune on the first half of each video, report on the
+# second half. (If `splits` is omitted, these three are the defaults.)
+splits:
+  train_half: {subset: train, frames: first_half}
+  val_half:   {subset: train, frames: second_half}
+  full:       {subset: train, frames: full}
+
+# Confidence intervals: paired bootstrap over evaluation units.
+#   ci_unit: sequence  -> one unit per video (use when there are >= ~10 videos)
+#   ci_unit: chunk     -> each video is also scored in `chunks` pieces (more units for
+#                         small benchmarks like MOT17's 7 videos; somewhat optimistic)
+evaluation:
+  ci_unit: chunk
+  chunks: 4
+  bootstrap: 10000
 
 detector:
   weights: yolov8s.pt           # COCO-pretrained; downloads automatically on first use
@@ -39,17 +60,22 @@ tracker:                        # ByteTrack MOT17 defaults + depth fusion settin
   min_box_area: 100
   max_aspect: 1.6
 
-# Policies. A list value for every / threshold / hold expands into a sweep.
+# Policies. A list value for every / threshold / hold / rate / offset / seed (or for a
+# key inside `tracker:`) expands into a sweep. offset / seed runs are averaged in
+# summary_grouped.csv; `offset: all` = every start frame of each fixed schedule.
+# Ablations of the tracker settings live in configs/ablations.yaml.
 policies:
   - {name: no_depth, type: never}
   - {name: pseudo_depth, type: pseudo}
   - {name: always_depth, type: always}
-  - {name: fixed, type: fixed, every: [2, 3, 5, 10, 20, 30]}
+  - {name: fixed, type: fixed, every: [2, 3, 5, 10, 20, 30, 50], offset: all, max_offsets: 10}
+  - {name: random, type: random, rate: [0.05, 0.1, 0.2, 0.3], seed: [0, 1, 2, 3, 4]}
+  - {name: oracle, type: oracle}          # upper bound: depth only where it fixes a match
   - {name: od_margin, type: ondemand, score: margin, hold: 0,
-     threshold: [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]}
+     threshold: [0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]}
   - {name: od_crowd, type: ondemand, score: crowd, hold: 0,
-     threshold: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]}
+     threshold: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]}
   - {name: od_hybrid, type: ondemand, score: hybrid, hold: 0,
-     threshold: [0.3, 0.5, 0.7]}
+     threshold: [0.3, 0.5, 0.7, 0.9]}
   - {name: od_margin_hold, type: ondemand, score: margin, threshold: [0.5, 0.7], hold: [3, 10]}
   - {name: od_margin_pd, type: ondemand, score: margin, threshold: [0.5, 0.7], fallback: pseudo}

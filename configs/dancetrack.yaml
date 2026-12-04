@@ -1,0 +1,39 @@
+# DanceTrack: dancers with near-identical appearance, heavy overlap and non-linear motion -
+# the case where IoU + Kalman association is weakest.
+#   Data: https://huggingface.co/datasets/noahcao/dancetrack
+#   Layout: data/DanceTrack/train/dancetrack0001/{img1/00000001.jpg, gt/gt.txt, seqinfo.ini}
+#           data/DanceTrack/val/dancetrack0004/...      (test/ has no public GT)
+# Protocol: tune thresholds on (a subset of) train, report on the full val set.
+base: default.yaml
+
+dataset:
+  name: DanceTrack
+  root: data/DanceTrack
+  benchmark: MOT17              # DanceTrack is scored with TrackEval's MOT17 setting
+
+paths:
+  results_dir: results/dancetrack
+
+splits:
+  train: {subset: train, frames: full, sequences: all, max_sequences: 10}
+  val:   {subset: val,   frames: full, sequences: all}
+
+# 25 val videos -> one unit per video is enough
+evaluation:
+  ci_unit: sequence
+
+policies:
+  - {name: no_depth, type: never}
+  - {name: pseudo_depth, type: pseudo}
+  - {name: always_depth, type: always}
+  # fewer start offsets than MOT17: DanceTrack val is ~10x more frames
+  - {name: fixed, type: fixed, every: [2, 3, 5, 10, 20, 30, 50], offset: all, max_offsets: 3}
+  - {name: random, type: random, rate: [0.05, 0.1, 0.2, 0.3], seed: [0, 1, 2]}
+  - {name: oracle, type: oracle}
+  - {name: od_margin, type: ondemand, score: margin, hold: 0,
+     threshold: [0.3, 0.4, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]}
+  - {name: od_crowd, type: ondemand, score: crowd, hold: 0,
+     threshold: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]}
+  - {name: od_hybrid, type: ondemand, score: hybrid, hold: 0, threshold: [0.3, 0.5, 0.7, 0.9]}
+  - {name: od_margin_hold, type: ondemand, score: margin, threshold: [0.5, 0.7], hold: [3, 10]}
+  - {name: od_margin_pd, type: ondemand, score: margin, threshold: [0.5, 0.7], fallback: pseudo}
